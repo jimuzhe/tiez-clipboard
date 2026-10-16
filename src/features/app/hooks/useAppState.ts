@@ -103,7 +103,6 @@ export const useAppState = (): AppState => {
   const [isKeyboardMode, setIsKeyboardMode] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
-  const [currentOffset, setCurrentOffset] = useState(0);
   const [mqttEnabled, setMqttEnabled] = useState(false);
   const [mqttServer, setMqttServer] = useState("");
   const [mqttPort, setMqttPort] = useState("1883");
@@ -330,8 +329,6 @@ export const useAppState = (): AppState => {
     setIsLoadingMore,
     hasMore,
     setHasMore,
-    currentOffset,
-    setCurrentOffset,
     mqttEnabled,
     setMqttEnabled,
     mqttServer,

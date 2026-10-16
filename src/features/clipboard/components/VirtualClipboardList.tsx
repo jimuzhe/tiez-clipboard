@@ -8,6 +8,7 @@ type VirtuosoListContext = {
     header?: React.ReactNode;
     hasMore: boolean;
     isLoading: boolean;
+    onLoadMore?: () => void;
 };
 
 const ListHeader = ({ context }: { context?: VirtuosoListContext }) => {
@@ -28,7 +29,11 @@ const ListFooter = ({ context }: { context?: VirtuosoListContext }) => {
             fontSize: '12px',
             color: 'var(--text-secondary)'
         }}>
-            {isLoading ? '加载中...' : '加载更多...'}
+            {isLoading ? '加载中...' : (
+                <button type="button" className="btn-icon" style={{ display: "inline-flex" }} onClick={context.onLoadMore}>
+                    加载更多...
+                </button>
+            )}
         </div>
     );
 };
@@ -137,8 +142,9 @@ const VirtualClipboardList = React.forwardRef<VirtualClipboardListHandle, Virtua
         const context = useMemo(() => ({
             header,
             hasMore,
-            isLoading
-        }), [header, hasMore, isLoading]);
+            isLoading,
+            onLoadMore
+        }), [header, hasMore, isLoading, onLoadMore]);
 
         return (
             <div className="virtual-list-wrapper" style={{ height: '100%', width: '100%' }}>
@@ -149,7 +155,14 @@ const VirtualClipboardList = React.forwardRef<VirtualClipboardListHandle, Virtua
                     components={components}
                     context={context}
                     style={{ height: '100%' }}
-                    onScroll={(e) => handleScroll((e.currentTarget as HTMLElement).scrollTop)}
+                    onScroll={(e) => {
+                        const scroller = e.currentTarget as HTMLElement;
+                        handleScroll(scroller.scrollTop);
+                        // A page can contain only pinned items in the list header.
+                        if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 200) {
+                            handleEndReached();
+                        }
+                    }}
                     endReached={handleEndReached}
                     rangeChanged={handleRangeChanged}
                     overscan={200} // Pre-render 200px of content for smoother scrolling

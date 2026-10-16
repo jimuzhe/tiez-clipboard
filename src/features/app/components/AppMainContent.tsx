@@ -257,7 +257,13 @@ const AppMainContent = ({
     return (
       <div className="empty-state">
         <Clipboard size={40} opacity={0.2} style={{ marginBottom: "12px" }} />
-        {search ? (
+        {isLoadingMore ? (
+          <p>{t("loading")}</p>
+        ) : hasMore ? (
+          <button type="button" className="btn-icon" onClick={loadMoreHistory}>
+            {t("load_more")}
+          </button>
+        ) : search ? (
           <p>{t("no_records")}</p>
         ) : (
           <>

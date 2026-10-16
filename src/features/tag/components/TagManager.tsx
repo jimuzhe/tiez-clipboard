@@ -28,6 +28,12 @@ export default function TagManager({ t, theme }: TagManagerProps) {
     const [editingTag, setEditingTag] = useState<string | null>(null);
     const [newTagName, setNewTagName] = useState('');
     const [loading, setLoading] = useState(false);
+    const [hasMoreItems, setHasMoreItems] = useState(false);
+    const tagOffsetRef = useRef(0);
+    const tagFetchSeqRef = useRef(0);
+    const tagLoadingRef = useRef(false);
+    const tagHasMoreRef = useRef(false);
+    const loadTagItemsRef = useRef<(tag: string, append?: boolean) => Promise<void>>(async () => {});
     const [viewMode, setViewMode] = useState<'list' | 'grid'>(() => {
         try {
             const saved = window.localStorage.getItem(TAG_MANAGER_VIEW_MODE_KEY);
@@ -41,6 +47,12 @@ export default function TagManager({ t, theme }: TagManagerProps) {
     const [itemDeleteConfirmation, setItemDeleteConfirmation] = useState<{ show: boolean, id: number | null }>({ show: false, id: null });
     const [isCollapsed, setIsCollapsed] = useState(false);
     const [sortBy, setSortBy] = useState<'time' | 'count'>('time');
+    const sortByRef = useRef(sortBy);
+    useEffect(() => {
+        sortByRef.current = sortBy;
+        if (selectedTagRef.current) void loadTagItemsRef.current(selectedTagRef.current);
+    }, [sortBy]);
+    useEffect(() => () => { tagFetchSeqRef.current += 1; }, []);
     const [isCreatingItem, setIsCreatingItem] = useState(false);
     const [editingItem, setEditingItem] = useState<{ id: number, content: string } | null>(null);
     const [newItemContent, setNewItemContent] = useState('');
@@ -70,7 +82,7 @@ export default function TagManager({ t, theme }: TagManagerProps) {
                 // Don't refresh if we're in the middle of a delete operation
                 if (isDeleting) return;
                 fetchTags();
-                if (selectedTagRef.current) loadTagItems(selectedTagRef.current);
+                if (selectedTagRef.current) void loadTagItemsRef.current(selectedTagRef.current);
             };
             unlisteners.push(await listen('clipboard-changed', handleUpdate));
             unlisteners.push(await listen('clipboard-updated', handleUpdate));
@@ -153,6 +165,12 @@ export default function TagManager({ t, theme }: TagManagerProps) {
 
             const activeTag = selectedTagRef.current;
             if (tagArray.length === 0) {
+                tagFetchSeqRef.current += 1;
+                selectedTagRef.current = null;
+                tagHasMoreRef.current = false;
+                tagLoadingRef.current = false;
+                setHasMoreItems(false);
+                setLoading(false);
                 setSelectedTag(null);
                 setTagItems([]);
                 return;
@@ -163,15 +181,46 @@ export default function TagManager({ t, theme }: TagManagerProps) {
         } catch (err) { console.error(err); }
     };
 
-    const loadTagItems = async (tagName: string) => {
+    const loadTagItems = async (tagName: string, append = false) => {
+        if (append && (tagLoadingRef.current || !tagHasMoreRef.current)) return;
+        const seq = ++tagFetchSeqRef.current;
+        const offset = append ? tagOffsetRef.current : 0;
+        if (!append) {
+            selectedTagRef.current = tagName;
+            tagOffsetRef.current = 0;
+            setSelectedTag(tagName);
+            setTagItems([]);
+            setSelectedItemIds(new Set());
+        }
+        tagLoadingRef.current = true;
         setLoading(true);
-        setSelectedTag(tagName);
         try {
-            const items = await invoke<ClipboardEntry[]>('get_tag_items', { tag: tagName });
-            setTagItems(items || []);
-        } catch (err) { console.error(err); setTagItems([]); }
-        finally { setLoading(false); }
+            const raw = await invoke<ClipboardEntry[]>('get_tag_items', {
+                tag: tagName, limit: 51, offset, sortByCount: sortByRef.current === 'count'
+            });
+            if (seq !== tagFetchSeqRef.current) return;
+            const items = raw.slice(0, 50);
+            tagOffsetRef.current = offset + items.length;
+            tagHasMoreRef.current = raw.length > 50;
+            setHasMoreItems(tagHasMoreRef.current);
+            setTagItems(prev => {
+                if (!append) return items;
+                const ids = new Set(prev.map(item => item.id));
+                return [...prev, ...items.filter(item => !ids.has(item.id))];
+            });
+        } catch (err) {
+            if (seq !== tagFetchSeqRef.current) return;
+            console.error(err);
+            tagHasMoreRef.current = true;
+            setHasMoreItems(true);
+        } finally {
+            if (seq === tagFetchSeqRef.current) {
+                tagLoadingRef.current = false;
+                setLoading(false);
+            }
+        }
     };
+    loadTagItemsRef.current = loadTagItems;
 
     const createTag = async (rawName: string) => {
         const trimmed = rawName.trim();
@@ -547,8 +596,13 @@ export default function TagManager({ t, theme }: TagManagerProps) {
                     </div>
                 </div>
 
-                <div className="items-area custom-scrollbar">
-                    {loading ? <div className="status-msg">{t('processing')}</div> : sortedItems.length === 0 ? (
+                <div className="items-area custom-scrollbar" onScroll={event => {
+                    const el = event.currentTarget;
+                    if (selectedTag && el.scrollHeight - el.scrollTop - el.clientHeight < 200) {
+                        void loadTagItems(selectedTag, true);
+                    }
+                }}>
+                    {loading && tagItems.length === 0 ? <div className="status-msg">{t('processing')}</div> : sortedItems.length === 0 ? (
                         <div className="status-msg">{selectedTag ? t('no_items') : t('select_tag_to_begin')}</div>
                     ) : (
                         <div className={`items-${viewMode} ${isManageMode ? 'manage-mode' : ''}`}>
@@ -632,6 +686,14 @@ export default function TagManager({ t, theme }: TagManagerProps) {
                                     </div>
                                 </div>
                             ))}
+                        </div>
+                    )}
+                    {selectedTag && hasMoreItems && (
+                        <div className="status-msg">
+                            <button type="button" className="btn-icon" disabled={loading}
+                                onClick={() => void loadTagItems(selectedTag, true)}>
+                                {t(loading ? 'loading' : 'load_more')}
+                            </button>
                         </div>
                     )}
                 </div>

@@ -258,8 +258,6 @@ const App = () => {
     setIsLoadingMore,
     hasMore,
     setHasMore,
-    currentOffset,
-    setCurrentOffset,
     mqttEnabled,
     setMqttEnabled,
     setMqttServer,
@@ -334,20 +332,13 @@ const App = () => {
   const [quickPasteHintsById, setQuickPasteHintsById] = useState<
     Record<number, QuickPasteHint>
   >({});
-  const PAGE_SIZE = 200;
+  const PAGE_SIZE = 50;
   const { fetchHistory, loadMoreHistory } = useHistoryFetch({
     debouncedSearch,
     typeFilter,
-    persistentLimitEnabled,
-    persistentLimit,
     pageSize: PAGE_SIZE,
-    currentOffset,
-    historyLength: history.length,
     setHistory,
-    setCurrentOffset,
     setHasMore,
-    isLoadingMore,
-    hasMore,
     setIsLoadingMore
   });
 
@@ -794,10 +785,6 @@ const App = () => {
 
   useMqttListener({ enabled: mqttNotificationEnabled, t });
 
-  useEffect(() => {
-    fetchHistory();
-  }, []);
-
   useToastListener({ pushToast });
 
   useSettingsPanelReset({ showSettings, setCollapsedGroups, setSettingsSubpage });
@@ -937,7 +924,7 @@ const App = () => {
     typeFilter
   });
 
-  const effectiveHasMore = hasMore && filteredHistory.length >= PAGE_SIZE;
+  const effectiveHasMore = hasMore && search === debouncedSearch;
 
   const { pinnedItems, unpinnedItems, handlePinnedReorder } = usePinnedSort({
     filteredHistory,
