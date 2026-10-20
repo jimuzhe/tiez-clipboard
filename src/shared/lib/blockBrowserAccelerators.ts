@@ -23,6 +23,10 @@ const isFindShortcut = (event: KeyboardEvent) => {
   return false;
 };
 
+/** Ctrl/Cmd+S: the browser must not save the page, but the pin sticker saves its image. */
+const isAppHandledShortcut = (event: KeyboardEvent) =>
+  isMod(event) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "s";
+
 /** Browser-only accelerators that should never win inside TieZ. */
 export const isBrowserAcceleratorShortcut = (
   event: KeyboardEvent,
@@ -82,6 +86,8 @@ export const installBrowserAcceleratorBlocker = (
     }
 
     event.preventDefault();
+    // Shortcuts the app handles itself still reach its listeners.
+    if (isAppHandledShortcut(event)) return;
     event.stopPropagation();
   };
 
