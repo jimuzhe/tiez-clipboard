@@ -369,6 +369,31 @@ test('标签管理：选中某个标签按该标签加载记录', async ({ app, 
   await expect(screen.getByText(/^#链接收藏/)).toBeVisible();
 });
 
+test('标签管理：重命名时输入法确认候选的 Enter 不会提交', async ({ app, screen, browser }) => {
+  await app.open('/');
+  await screen.getByRole('button', '标签管理').tap();
+  await screen.getByRole('button', '链接收藏 · 13').tap();
+  await screen.getByRole('button', '链接收藏: 标签操作').tap();
+  await screen.getByRole('menuitem', '重命名').tap();
+  await screen.getByDisplayValue('链接收藏').fill('收藏夹');
+  await resetCalls(browser);
+  // The Enter that picks an IME candidate arrives while still composing.
+  await browser.evaluate(() => {
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: true, bubbles: true }),
+    );
+    return null;
+  });
+  await sleep(300);
+  expect(await callsTo(browser, 'rename_tag_globally')).toEqual([]);
+  await expect(screen.getByDisplayValue('收藏夹')).toBeVisible();
+
+  await browser.keyboard.press('Enter');
+  await expect.poll(() => callsTo(browser, 'rename_tag_globally')).toEqual([
+    expect.objectContaining({ args: { oldName: '链接收藏', newName: '收藏夹' } }),
+  ]);
+});
+
 // In split view the per-row buttons are hidden by design (split-view.css) and
 // live in the detail pane's action bar; hovering a row makes it the pane's item.
 test('固定：悬停记录后，详情栏的固定按钮作用于该条', async ({ app, screen, browser }) => {

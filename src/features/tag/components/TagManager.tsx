@@ -464,6 +464,8 @@ export default function TagManager({ t, theme, privacyProtection, primaryPasteKe
                                             onChange={(e) => setNewTagName(e.target.value)}
                                             autoFocus
                                             onKeyDown={async (e) => {
+                                                // Enter / Esc while an IME is composing belong to the IME.
+                                                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                                                 if (e.key === "Enter") {
                                                     await handleRenameTag(tag.name);
                                                 } else if (e.key === "Escape") {
