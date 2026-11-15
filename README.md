@@ -77,9 +77,15 @@ Eight built-in themes; four of them:
 ### Platform Support
 | Platform | Requirement | Output |
 | :--- | :--- | :--- |
-| **macOS** | macOS 10.15+ <br>(Apple Silicon / Intel) | `.dmg` / `.app` |
+| **macOS** | macOS 10.13+ <br>(Apple Silicon / Intel) | `.dmg` / `.app` |
 
 [**Download TieZ →**](https://tiez.name666.top/)
+
+### Installing on macOS
+1. Download the `.dmg` for your Mac's chip (Apple Silicon or Intel).
+2. Open the `.dmg`, drag **TieZ** into Applications, then open it from Applications. Opened from the disk image, launch at login and updates won't work.
+3. If macOS says TieZ can't be opened, go to System Settings → Privacy & Security and click **Open Anyway** near the bottom.
+4. For auto-paste, turn on TieZ in System Settings → Privacy & Security → Accessibility when asked.
 
 Beta builds are on [Releases](https://github.com/jimuzhe/tiez-clipboard/releases).
 
