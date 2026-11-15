@@ -24,6 +24,7 @@
     "validate-release-matrix": "node scripts/validate-release-matrix.mjs",
     "build:icon:mac": "swift scripts/build-macos-icon.swift",
     "build:icon:win": "swift scripts/build-windows-icon.swift",
+    "build:dmg-background": "swift scripts/build-dmg-background.swift",
     "build:theme:retro": "node scripts/build-retro-theme-package.mjs",
     "release:stable:win": "node scripts/build-release.mjs windows stable",
     "release:stable:mac": "node scripts/build-release.mjs macos stable",
