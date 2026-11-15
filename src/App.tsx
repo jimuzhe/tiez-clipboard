@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import ToastContainer from "./shared/components/ToastContainer";
 import MacAccessibilityPrompt from "./shared/components/MacAccessibilityPrompt";
+import MacInstallLocationPrompt from "./shared/components/MacInstallLocationPrompt";
 import ConfirmDialog from "./shared/components/ConfirmDialog";
 
 import { translations } from "./locales";
@@ -443,6 +444,10 @@ const App = () => {
     hasMore,
     setIsLoadingMore
   });
+
+  // The install-location prompt comes first; the Accessibility one waits.
+  const [installPromptSettled, setInstallPromptSettled] = useState(false);
+  const settleInstallPrompt = useCallback(() => setInstallPromptSettled(true), []);
 
   const t = useCallback((key: string) => {
     const k = key as keyof typeof translations['zh'];
@@ -1474,7 +1479,8 @@ const App = () => {
       </main>
 
       <ToastContainer toasts={toasts} />
-      <MacAccessibilityPrompt ready={settingsLoaded} theme={theme} t={t} pushToast={pushToast} />
+      <MacInstallLocationPrompt ready={settingsLoaded} theme={theme} t={t} onSettled={settleInstallPrompt} />
+      <MacAccessibilityPrompt ready={settingsLoaded && installPromptSettled} theme={theme} t={t} pushToast={pushToast} />
 
       <ConfirmDialog
         open={confirmDialog.show}

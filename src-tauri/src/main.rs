@@ -274,6 +274,8 @@ fn main() -> AppResult<()> {
             app::commands::check_macos_permissions,
             app::commands::request_macos_permissions,
             app::commands::get_macos_accessibility_binary_path,
+            app::commands::is_running_from_temporary_location,
+            app::commands::open_applications_folder_and_quit,
             app::commands::open_macos_accessibility_settings,
             app::commands::set_theme,
             app::commands::install_theme_package,

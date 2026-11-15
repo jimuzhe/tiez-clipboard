@@ -1349,6 +1349,24 @@ pub fn request_macos_permissions() -> bool {
     }
 }
 
+/// Opened from the DMG or a download still in quarantine (macOS).
+#[tauri::command]
+pub fn is_running_from_temporary_location() -> bool {
+    crate::infrastructure::macos_api::install_location::running_from_temporary_location()
+}
+
+/// Opens the Applications folder for the user to drag TieZ into, then quits:
+/// a copy still running here would take the next start's place (single
+/// instance) and keep running from the temporary path.
+#[tauri::command]
+pub fn open_applications_folder_and_quit(app: AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg("/Applications").status();
+    }
+    crate::app::light_mode::request_app_exit(&app);
+}
+
 #[tauri::command]
 pub fn get_macos_accessibility_binary_path() -> String {
     #[cfg(target_os = "macos")]
