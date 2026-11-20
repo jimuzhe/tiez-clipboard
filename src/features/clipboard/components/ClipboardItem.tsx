@@ -2150,6 +2150,10 @@ const ClipboardItem = ({
                         grabX: 24,
                         grabY: 20,
                         scale,
+                        // The full entry may not have arrived yet (a quick
+                        // drag): the backend then reads it, so the drop never
+                        // gets the list's shortened copy.
+                        entryId: isShortenedForList(dragged) ? item.id : undefined,
                     };
                     void (async () => {
                         const unlisten = await listen<{ accepted: boolean; inside: boolean }>("native-drag-ended", (event) => {
