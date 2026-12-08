@@ -1,0 +1,96 @@
+name: Test Build (Artifacts Only)
+
+on:
+  push:
+    branches:
+      - 'test/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-macos:
+    name: Build macOS (${{ matrix.display_name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-15
+            display_name: apple-silicon
+          - platform: macos-15-intel
+            display_name: intel
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Prepare unsigned test build config
+        run: |
+          node scripts/apply-app-version.mjs macos beta
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const p = "src-tauri/tauri.conf.json";
+            const conf = JSON.parse(fs.readFileSync(p, "utf8"));
+            conf.bundle.createUpdaterArtifacts = false;
+            fs.writeFileSync(p, JSON.stringify(conf, null, 2) + "\n");
+          '
+      - name: Build macOS DMG
+        run: npx tauri build --bundles dmg
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-macos-${{ matrix.display_name }}
+          path: src-tauri/target/**/bundle/dmg/*.dmg
+          if-no-files-found: error
+          retention-days: 7
+
+  build-windows:
+    name: Build Windows (x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Prepare unsigned test build config
+        shell: bash
+        run: |
+          node scripts/apply-app-version.mjs windows beta
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const p = "src-tauri/tauri.conf.json";
+            const conf = JSON.parse(fs.readFileSync(p, "utf8"));
+            conf.bundle.createUpdaterArtifacts = false;
+            fs.writeFileSync(p, JSON.stringify(conf, null, 2) + "\n");
+          '
+      - name: Build Windows NSIS installer
+        run: npx tauri build --config src-tauri/tauri.windows.conf.json
+      - name: Upload Windows installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-windows-x64
+          path: src-tauri/target/**/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 7
