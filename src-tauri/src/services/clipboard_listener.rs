@@ -45,6 +45,75 @@ fn spawn_capture_worker(
     })
 }
 
+#[cfg(any(target_os = "macos", test))]
+const EMPTY_PASTEBOARD_WATCH_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+#[cfg(any(target_os = "macos", test))]
+const NON_EMPTY_TYPES_WATCH_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Tracks macOS `NSPasteboard` `(changeCount, types_sig)` transitions.
+///
+/// `clearContents()` increments `changeCount` immediately while the pasteboard
+/// is still empty; slow encoders (such as Chromium copying a large AI-generated
+/// image) then write `public.png` / `public.html` tens to hundreds of
+/// milliseconds later without bumping `changeCount` again. Watching `pb.types()`
+/// briefly on the same `changeCount` lets TieZ catch delayed and multi-step
+/// writes without polling `pb.types()` while idle.
+#[cfg(any(target_os = "macos", test))]
+struct MacPasteboardPollState {
+    last_count: isize,
+    last_types_sig: u64,
+    watch_types_until: Option<std::time::Instant>,
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl MacPasteboardPollState {
+    fn new(count: isize, types_sig: u64) -> Self {
+        Self {
+            last_count: count,
+            last_types_sig: types_sig,
+            watch_types_until: None,
+        }
+    }
+
+    fn should_inspect_types(&self, current_count: isize, now: std::time::Instant) -> bool {
+        current_count != self.last_count
+            || self.watch_types_until.is_some_and(|deadline| now <= deadline)
+    }
+
+    fn expire_watch(&mut self, now: std::time::Instant) {
+        if self.watch_types_until.is_some_and(|deadline| now > deadline) {
+            self.watch_types_until = None;
+        }
+    }
+
+    fn observe(&mut self, count: isize, types_sig: u64, now: std::time::Instant) -> bool {
+        if count != self.last_count {
+            self.last_count = count;
+            self.last_types_sig = types_sig;
+            let window = if types_sig == 0 {
+                EMPTY_PASTEBOARD_WATCH_WINDOW
+            } else {
+                NON_EMPTY_TYPES_WATCH_WINDOW
+            };
+            self.watch_types_until = Some(now + window);
+            return types_sig != 0;
+        }
+
+        if types_sig != self.last_types_sig {
+            self.last_types_sig = types_sig;
+            if types_sig != 0 {
+                self.watch_types_until = Some(now + NON_EMPTY_TYPES_WATCH_WINDOW);
+                return true;
+            }
+            self.watch_types_until = Some(now + EMPTY_PASTEBOARD_WATCH_WINDOW);
+            return false;
+        }
+
+        self.expire_watch(now);
+        false
+    }
+}
+
 pub fn listen_clipboard(callback: Arc<dyn Fn() + Send + Sync + 'static>) {
     // macOS has no clipboard notification, so changeCount is polled. The
     // clipboard-rs watcher polled every 500 ms and ran the capture on its own
@@ -58,13 +127,21 @@ pub fn listen_clipboard(callback: Arc<dyn Fn() + Send + Sync + 'static>) {
     {
         let notify = spawn_capture_worker(callback);
         std::thread::spawn(move || {
-            let mut last = crate::infrastructure::macos_api::clipboard::change_count();
+            let (initial_count, initial_types_sig) =
+                crate::infrastructure::macos_api::clipboard::pasteboard_change_state();
+            let mut poll_state = MacPasteboardPollState::new(initial_count, initial_types_sig);
             loop {
                 std::thread::sleep(std::time::Duration::from_millis(80));
-                let current = crate::infrastructure::macos_api::clipboard::change_count();
-                if current != last {
-                    last = current;
-                    notify();
+                let now = std::time::Instant::now();
+                let current_count = crate::infrastructure::macos_api::clipboard::change_count();
+                if poll_state.should_inspect_types(current_count, now) {
+                    let (count, types_sig) =
+                        crate::infrastructure::macos_api::clipboard::pasteboard_change_state();
+                    if poll_state.observe(count, types_sig, now) {
+                        notify();
+                    }
+                } else {
+                    poll_state.expire_watch(now);
                 }
             }
         });
@@ -171,5 +248,73 @@ unsafe extern "system" fn wnd_proc(
         LRESULT(0)
     } else {
         DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+}
+
+#[cfg(test)]
+mod mac_poll_state_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn idle_pasteboard_does_not_inspect_types() {
+        let now = Instant::now();
+        let state = MacPasteboardPollState::new(10, 100);
+        assert!(!state.should_inspect_types(10, now + Duration::from_millis(80)));
+    }
+
+    #[test]
+    fn delayed_write_after_clear_contents_notifies_on_same_change_count() {
+        let t0 = Instant::now();
+        let mut state = MacPasteboardPollState::new(10, 100);
+
+        // Source app calls clearContents(): changeCount bumps to 11, types are empty.
+        assert!(state.should_inspect_types(11, t0));
+        assert!(!state.observe(11, 0, t0));
+
+        // Still empty 80 ms later: keep watching, still do not notify.
+        let t1 = t0 + Duration::from_millis(80);
+        assert!(state.should_inspect_types(11, t1));
+        assert!(!state.observe(11, 0, t1));
+
+        // Image data lands at +240 ms on the SAME changeCount (11).
+        let t2 = t0 + Duration::from_millis(240);
+        assert!(state.should_inspect_types(11, t2));
+        assert!(state.observe(11, 200, t2));
+
+        // Repeating the same (count, types_sig) does not notify again.
+        let t3 = t2 + Duration::from_millis(80);
+        assert!(!state.observe(11, 200, t3));
+
+        // After the follow-up window expires, idle polling skips pb.types().
+        let t4 = t2 + NON_EMPTY_TYPES_WATCH_WINDOW + Duration::from_millis(1);
+        assert!(!state.should_inspect_types(11, t4));
+        state.expire_watch(t4);
+        assert!(state.watch_types_until.is_none());
+    }
+
+    #[test]
+    fn incremental_types_on_same_change_count_notify_again() {
+        let t0 = Instant::now();
+        let mut state = MacPasteboardPollState::new(20, 100);
+
+        // Browser writes public.html first on changeCount 21.
+        assert!(state.observe(21, 300, t0));
+        // Browser finishes encoding and adds public.png 150 ms later on changeCount 21.
+        let t1 = t0 + Duration::from_millis(150);
+        assert!(state.should_inspect_types(21, t1));
+        assert!(state.observe(21, 400, t1));
+    }
+
+    #[test]
+    fn empty_pasteboard_watch_expires_after_window() {
+        let t0 = Instant::now();
+        let mut state = MacPasteboardPollState::new(30, 100);
+
+        assert!(!state.observe(31, 0, t0));
+        let after = t0 + EMPTY_PASTEBOARD_WATCH_WINDOW + Duration::from_millis(1);
+        assert!(!state.should_inspect_types(31, after));
+        state.expire_watch(after);
+        assert!(state.watch_types_until.is_none());
     }
 }

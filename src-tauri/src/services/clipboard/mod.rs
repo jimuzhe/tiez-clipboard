@@ -30,6 +30,8 @@ fn get_platform_clipboard_html() -> Option<String> {
 
 #[cfg(target_os = "macos")]
 const MAX_MACOS_TEXT_BYTES: usize = 8 * 1024 * 1024;
+#[cfg(target_os = "macos")]
+const MACOS_DELAYED_PAYLOAD_RETRY_DELAYS_MS: [u64; 5] = [20, 40, 80, 120, 200];
 /// Larger clipboard images are not recorded: they would be held, hashed and
 /// re-encoded on the listener thread and stall later copies.
 const MAX_CAPTURE_IMAGE_BYTES: usize = 64 * 1024 * 1024;
@@ -318,6 +320,8 @@ pub fn start_clipboard_monitor(app_handle: AppHandle) {
         last_content_hash: u64,
         last_process_time_ms: u64,
         last_sequence: i64,
+        #[cfg(target_os = "macos")]
+        last_types_sig: u64,
     }
 
     impl MonitorState {
@@ -343,6 +347,8 @@ pub fn start_clipboard_monitor(app_handle: AppHandle) {
         last_content_hash: 0,
         last_process_time_ms: 0,
         last_sequence: -1,
+        #[cfg(target_os = "macos")]
+        last_types_sig: 0,
     }));
 
     let app_clone = app_handle.clone();
@@ -369,12 +375,28 @@ pub fn start_clipboard_monitor(app_handle: AppHandle) {
         // Nothing was written since the last capture: an event that queued up
         // while a slow capture ran. (A 2 s same-content window used to be the
         // only guard, so a capture longer than that was processed twice.)
+        // On macOS, clearContents() bumps changeCount while the pasteboard is
+        // still empty and later setData/writeObjects calls keep the same count,
+        // so we key on (changeCount, types_sig) and skip empty pasteboards.
         #[cfg(target_os = "macos")]
-        let sequence = crate::infrastructure::macos_api::clipboard::change_count() as i64;
+        let sequence = {
+            let (count, types_sig) =
+                crate::infrastructure::macos_api::clipboard::pasteboard_change_state();
+            if types_sig == 0 {
+                return;
+            }
+            let count = count as i64;
+            if count == monitor_state.last_sequence && types_sig == monitor_state.last_types_sig {
+                return;
+            }
+            monitor_state.last_sequence = count;
+            monitor_state.last_types_sig = types_sig;
+            count
+        };
         #[cfg(target_os = "windows")]
         let sequence =
             unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() } as i64;
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        #[cfg(target_os = "windows")]
         {
             if sequence == monitor_state.last_sequence {
                 return;
@@ -396,7 +418,7 @@ pub fn start_clipboard_monitor(app_handle: AppHandle) {
         // again while we wait for richer text formats, making an earlier file
         // event otherwise observe a later file and lose the intermediate one.
         #[cfg(target_os = "macos")]
-        let clipboard_files_snapshot =
+        let mut clipboard_files_snapshot =
             crate::infrastructure::macos_api::clipboard::get_clipboard_files();
         #[cfg(target_os = "windows")]
         let mut clipboard_files_snapshot =
@@ -444,12 +466,12 @@ pub fn start_clipboard_monitor(app_handle: AppHandle) {
         #[cfg(target_os = "macos")]
         let mut clipboard = Clipboard::new().ok();
         #[cfg(target_os = "macos")]
-        let text_from_clipboard = crate::infrastructure::macos_api::clipboard::get_clipboard_text();
+        let mut text_from_clipboard = crate::infrastructure::macos_api::clipboard::get_clipboard_text();
 
         // The image in its original encoding (GIF, PNG…); see
         // get_clipboard_image_bytes. Not read for file copies.
         #[cfg(target_os = "macos")]
-        let macos_raw_image = if clipboard_files_snapshot.is_none() {
+        let mut macos_raw_image = if clipboard_files_snapshot.is_none() {
             crate::infrastructure::macos_api::clipboard::get_clipboard_image_bytes()
                 .filter(|(bytes, _)| bytes.len() <= MAX_CAPTURE_IMAGE_BYTES)
         } else {
@@ -458,7 +480,7 @@ pub fn start_clipboard_monitor(app_handle: AppHandle) {
         // Decoding the TIFF only when nothing better is there: it flattens GIFs
         // and costs a full decode, and for file copies it's just the file icon.
         #[cfg(target_os = "macos")]
-        let clipboard_image = if clipboard_files_snapshot.is_none() && macos_raw_image.is_none() {
+        let mut clipboard_image = if clipboard_files_snapshot.is_none() && macos_raw_image.is_none() {
             clipboard
                 .as_mut()
                 .and_then(|cb| cb.get_image().ok())
@@ -466,6 +488,103 @@ pub fn start_clipboard_monitor(app_handle: AppHandle) {
         } else {
             None
         };
+        #[cfg(target_os = "macos")]
+        let mut macos_html_raw = get_platform_clipboard_html();
+        #[cfg(target_os = "macos")]
+        let mut macos_rtf_raw = crate::infrastructure::macos_api::clipboard::get_clipboard_rtf();
+
+        // Browsers copying large web images (e.g. AI-generated images) may
+        // declare types or write an image-only HTML wrapper (<img src="blob:...">)
+        // before the PNG/TIFF payload finishes landing on the same changeCount.
+        // Wait briefly for the actual payload so we don't drop the copy or save
+        // a broken blob: HTML fragment instead of the image.
+        #[cfg(target_os = "macos")]
+        {
+            let needs_delayed_retry = |files: &Option<Vec<String>>,
+                                       text: &Option<String>,
+                                       raw_img: &Option<(Vec<u8>, &'static str)>,
+                                       tiff_img: &Option<arboard::ImageData<'static>>,
+                                       html: &Option<String>,
+                                       rtf: &Option<Vec<u8>>| {
+                files.is_none()
+                    && raw_img.is_none()
+                    && tiff_img.is_none()
+                    && text.as_deref().map(|t| t.is_empty()).unwrap_or(true)
+                    && match html.as_deref() {
+                        None => rtf.is_none(),
+                        Some(h) => h.trim().is_empty() || utils::html_is_image_only(h),
+                    }
+            };
+
+            if needs_delayed_retry(
+                &clipboard_files_snapshot,
+                &text_from_clipboard,
+                &macos_raw_image,
+                &clipboard_image,
+                &macos_html_raw,
+                &macos_rtf_raw,
+            ) {
+                for delay_ms in MACOS_DELAYED_PAYLOAD_RETRY_DELAYS_MS {
+                    std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                    if crate::CLIPBOARD_MONITOR_PAUSED.load(Ordering::Relaxed)
+                        || crate::global_state::USER_RECORDING_PAUSED.load(Ordering::Relaxed)
+                        || crate::infrastructure::macos_api::clipboard::is_own_change()
+                        || crate::infrastructure::macos_api::clipboard::is_clipboard_marked_private()
+                    {
+                        return;
+                    }
+                    let (current_count, current_types_sig) =
+                        crate::infrastructure::macos_api::clipboard::pasteboard_change_state();
+                    if current_count as i64 != sequence {
+                        // A newer copy replaced the pasteboard; let its event handle it.
+                        return;
+                    }
+                    monitor_state.last_types_sig = current_types_sig;
+
+                    clipboard_files_snapshot =
+                        crate::infrastructure::macos_api::clipboard::get_clipboard_files();
+                    text_from_clipboard =
+                        crate::infrastructure::macos_api::clipboard::get_clipboard_text();
+                    macos_raw_image = if clipboard_files_snapshot.is_none() {
+                        crate::infrastructure::macos_api::clipboard::get_clipboard_image_bytes()
+                            .filter(|(bytes, _)| bytes.len() <= MAX_CAPTURE_IMAGE_BYTES)
+                    } else {
+                        None
+                    };
+                    clipboard_image =
+                        if clipboard_files_snapshot.is_none() && macos_raw_image.is_none() {
+                            clipboard
+                                .as_mut()
+                                .and_then(|cb| cb.get_image().ok())
+                                .filter(|image| {
+                                    image.width * image.height <= MAX_CAPTURE_IMAGE_PIXELS
+                                })
+                        } else {
+                            None
+                        };
+                    macos_html_raw = get_platform_clipboard_html();
+                    macos_rtf_raw =
+                        crate::infrastructure::macos_api::clipboard::get_clipboard_rtf();
+
+                    if !needs_delayed_retry(
+                        &clipboard_files_snapshot,
+                        &text_from_clipboard,
+                        &macos_raw_image,
+                        &clipboard_image,
+                        &macos_html_raw,
+                        &macos_rtf_raw,
+                    ) {
+                        break;
+                    }
+                }
+            }
+
+            let (settled_count, settled_types_sig) =
+                crate::infrastructure::macos_api::clipboard::pasteboard_change_state();
+            if settled_count as i64 == sequence && settled_types_sig != 0 {
+                monitor_state.last_types_sig = settled_types_sig;
+            }
+        }
         #[cfg(not(target_os = "macos"))]
         let clipboard_image = clipboard.get_image().ok();
         #[cfg(target_os = "windows")]
@@ -494,14 +613,13 @@ pub fn start_clipboard_monitor(app_handle: AppHandle) {
                         text.hash(&mut hasher);
                     }
                 }
-                if let Some(html) = get_platform_clipboard_html() {
+                if let Some(html) = macos_html_raw.as_deref() {
                     if html.len() > MAX_MACOS_TEXT_BYTES {
                         "__HTML_TOO_LARGE__".hash(&mut hasher);
                     } else {
                         html.hash(&mut hasher);
                     }
-                } else if crate::infrastructure::macos_api::clipboard::get_clipboard_rtf().is_some()
-                {
+                } else if macos_rtf_raw.is_some() {
                     "__RTF__".hash(&mut hasher);
                 }
             }
@@ -683,17 +801,15 @@ pub fn start_clipboard_monitor(app_handle: AppHandle) {
         let clipboard_html_snapshot = {
             let settings = app.state::<SettingsState>();
             if settings.capture_rich_text.load(Ordering::Relaxed) {
-                let mut html = get_platform_clipboard_html();
+                let mut html = macos_html_raw;
                 if html
                     .as_ref()
                     .map(|value| value.trim().is_empty())
                     .unwrap_or(true)
                 {
-                    if let Some(rtf) =
-                        crate::infrastructure::macos_api::clipboard::get_clipboard_rtf()
-                    {
+                    if let Some(rtf) = macos_rtf_raw.as_deref() {
                         html =
-                            crate::infrastructure::macos_api::clipboard::convert_rtf_to_html(&rtf);
+                            crate::infrastructure::macos_api::clipboard::convert_rtf_to_html(rtf);
                     }
                 }
                 html
@@ -703,8 +819,7 @@ pub fn start_clipboard_monitor(app_handle: AppHandle) {
         };
 
         #[cfg(target_os = "macos")]
-        let clipboard_rtf_snapshot =
-            crate::infrastructure::macos_api::clipboard::get_clipboard_rtf();
+        let clipboard_rtf_snapshot = macos_rtf_raw;
 
         // Office/WPS publish HTML, RTF and private formats in several clipboard updates.
         // Probe those formats before the bitmap fallback, including HTML-only payloads.

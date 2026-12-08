@@ -73,6 +73,40 @@ pub fn change_count() -> isize {
     0
 }
 
+/// `(changeCount, signature of declared pasteboard types)`.
+///
+/// `clearContents()` bumps `changeCount` while the pasteboard is still empty,
+/// and subsequent `setData:forType:` / `writeObjects:` calls keep the same
+/// `changeCount`. The signature is `0` when no types are declared yet and
+/// changes whenever formats are written or added on the same count.
+pub fn pasteboard_change_state() -> (isize, u64) {
+    #[cfg(target_os = "macos")]
+    return autoreleasepool(|_| {
+        let pb = NSPasteboard::generalPasteboard();
+        let count = pb.changeCount() as isize;
+        let types_sig = pb
+            .types()
+            .filter(|types| types.count() > 0)
+            .map(|types| {
+                let mut hasher = DefaultHasher::new();
+                for pasteboard_type in types.iter() {
+                    pasteboard_type.to_string().hash(&mut hasher);
+                }
+                let sig = hasher.finish();
+                if sig == 0 {
+                    1
+                } else {
+                    sig
+                }
+            })
+            .unwrap_or(0);
+        (count, types_sig)
+    });
+
+    #[cfg(not(target_os = "macos"))]
+    (0, 0)
+}
+
 /// The pasteboard still holds the write restore_pasteboard marked as TieZ's own.
 pub fn is_own_change() -> bool {
     #[cfg(target_os = "macos")]
