@@ -124,6 +124,7 @@ fn clear_upload_sessions(app_handle: &AppHandle) {
             sessions.clear();
         }
     }
+    handlers::clear_upload_locks();
 }
 
 
@@ -677,7 +678,7 @@ pub async fn toggle_file_server(
 }
 
 pub async fn run_server(listener: tokio::net::TcpListener, app_handle: AppHandle) {
-    let (ws_tx, _) = broadcast::channel::<String>(100);
+    let (ws_tx, _) = broadcast::channel::<String>(512);
     {
         let ws_state = app_handle.state::<WsBroadcaster>();
         if let Ok(mut guard) = ws_state.0.lock() {
@@ -686,13 +687,16 @@ pub async fn run_server(listener: tokio::net::TcpListener, app_handle: AppHandle
     }
     let (shutdown_tx, shutdown) = tokio::sync::watch::channel(false);
     *SERVER_SHUTDOWN.lock().unwrap() = Some(shutdown_tx);
-    let lan_key = app_handle
+    let Some(lan_key) = app_handle
         .state::<ServerInfo>()
         .lan_key
         .lock()
         .unwrap()
         .or_else(sealed::generate_key)
-        .unwrap_or([0u8; sealed::KEY_LEN]);
+    else {
+        eprintln!(">>> [FileTransfer] Failed to generate LAN encryption key; refusing to start server");
+        return;
+    };
     let state = Arc::new(AppState {
         app_handle: app_handle.clone(),
         ws_tx: ws_tx.clone(),

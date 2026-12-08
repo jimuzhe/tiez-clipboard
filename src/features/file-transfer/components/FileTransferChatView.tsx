@@ -1,4 +1,4 @@
-import { Fragment, useState, useEffect, useRef } from "react";
+import { Fragment, useState, useEffect, useMemo, useRef } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
@@ -910,13 +910,7 @@ const FileTransferChatView = ({
         };
     }, []);
 
-    // Disable navigation gestures inside file transfer view
-    useEffect(() => {
-        invoke("set_navigation_enabled", { enabled: false }).catch(console.error);
-        return () => {
-            invoke("set_navigation_enabled", { enabled: true }).catch(console.error);
-        };
-    }, []);
+    // Navigation enable/disable is centrally managed by `useNavigationSync` in App.tsx.
 
     // Copy hotkey handling
     useEffect(() => {
@@ -1059,49 +1053,78 @@ const FileTransferChatView = ({
     const isFiltering = filterType !== "all" || searchQuery.trim().length > 0;
     const normalizedQuery = searchQuery.trim().toLowerCase();
 
-    const matchesFilterCriteria = (m: FileTransferMessage): boolean => {
-        if (filterType === "file") {
-            const isFile = m.msg_type === "file" || !!m.batch_id;
-            if (!isFile) return false;
-        } else if (filterType === "media") {
-            const isMedia = m.msg_type === "image" || m.msg_type === "video";
-            if (!isMedia) return false;
-        } else if (filterType === "text") {
-            if (m.msg_type !== "text") return false;
+    const { filteredMessages, filteredBatchMap, firstBatchIndexMap } = useMemo(() => {
+        const allByBatch = new Map<string, FileTransferMessage[]>();
+        for (const msg of messages) {
+            if (!msg.batch_id) continue;
+            const list = allByBatch.get(msg.batch_id);
+            if (list) list.push(msg);
+            else allByBatch.set(msg.batch_id, [msg]);
         }
 
-        if (normalizedQuery) {
-            const contentMatch = m.content?.toLowerCase().includes(normalizedQuery);
-            const fileNameMatch = m._fileName?.toLowerCase().includes(normalizedQuery);
-            const filePathMatch = m.file_path?.toLowerCase().includes(normalizedQuery);
-            const batchNameMatch = m.batch_name?.toLowerCase().includes(normalizedQuery);
-            if (!contentMatch && !fileNameMatch && !filePathMatch && !batchNameMatch) {
-                return false;
+        const matches = (m: FileTransferMessage): boolean => {
+            if (filterType === "file") {
+                if (m.msg_type !== "file" && !m.batch_id) return false;
+            } else if (filterType === "media") {
+                if (m.msg_type !== "image" && m.msg_type !== "video") return false;
+            } else if (filterType === "text") {
+                if (m.msg_type !== "text") return false;
             }
-        }
+            if (normalizedQuery) {
+                const contentMatch = m.content?.toLowerCase().includes(normalizedQuery);
+                const fileNameMatch = m._fileName?.toLowerCase().includes(normalizedQuery);
+                const filePathMatch = m.file_path?.toLowerCase().includes(normalizedQuery);
+                const batchNameMatch = m.batch_name?.toLowerCase().includes(normalizedQuery);
+                if (!contentMatch && !fileNameMatch && !filePathMatch && !batchNameMatch) {
+                    return false;
+                }
+            }
+            return true;
+        };
 
-        return true;
-    };
+        const batchAnyMatch = new Map<string, boolean>();
+        const filtered = isFiltering
+            ? messages.filter((m) => {
+                  if (m.batch_id) {
+                      const batchNameMatches = m.batch_name?.toLowerCase().includes(normalizedQuery);
+                      if (batchNameMatches) {
+                          if (filterType === "text") return false;
+                          if (filterType === "media")
+                              return m.msg_type === "image" || m.msg_type === "video";
+                          return true;
+                      }
+                      let anySiblingMatches = batchAnyMatch.get(m.batch_id);
+                      if (anySiblingMatches === undefined) {
+                          const siblings = allByBatch.get(m.batch_id) ?? [];
+                          anySiblingMatches = siblings.some(matches);
+                          batchAnyMatch.set(m.batch_id, anySiblingMatches);
+                      }
+                      return anySiblingMatches ? matches(m) : false;
+                  }
+                  return matches(m);
+              })
+            : messages;
 
-    const filteredMessages = messages.filter((m) => {
-        if (!isFiltering) return true;
-        if (m.batch_id) {
-            const batchSiblings = messages.filter((s) => s.batch_id === m.batch_id);
-            const batchNameMatches = m.batch_name?.toLowerCase().includes(normalizedQuery);
-            if (batchNameMatches) {
-                if (filterType === "text") return false;
-                if (filterType === "media")
-                    return m.msg_type === "image" || m.msg_type === "video";
-                return true;
-            }
-            const anySiblingMatches = batchSiblings.some((s) => matchesFilterCriteria(s));
-            if (anySiblingMatches) {
-                return matchesFilterCriteria(m);
-            }
-            return false;
+        const byBatch = new Map<string, FileTransferMessage[]>();
+        const firstIndex = new Map<string, number>();
+        for (let i = 0; i < filtered.length; i++) {
+            const msg = filtered[i];
+            if (!msg.batch_id) continue;
+            if (!firstIndex.has(msg.batch_id)) firstIndex.set(msg.batch_id, i);
+            const list = byBatch.get(msg.batch_id);
+            if (list) list.push(msg);
+            else byBatch.set(msg.batch_id, [msg]);
         }
-        return matchesFilterCriteria(m);
-    });
+        byBatch.forEach((list) => {
+            list.sort((left, right) => (left.batch_index ?? 0) - (right.batch_index ?? 0));
+        });
+
+        return {
+            filteredMessages: filtered,
+            filteredBatchMap: byBatch,
+            firstBatchIndexMap: firstIndex,
+        };
+    }, [messages, isFiltering, filterType, normalizedQuery]);
 
     return (
         <div
@@ -1274,17 +1297,12 @@ const FileTransferChatView = ({
 
                 {filteredMessages.map((m, index) => {
                     const batchMessages = m.batch_id
-                        ? filteredMessages
-                              .filter((message) => message.batch_id === m.batch_id)
-                              .sort(
-                                  (left, right) =>
-                                      (left.batch_index ?? 0) - (right.batch_index ?? 0)
-                              )
+                        ? (filteredBatchMap.get(m.batch_id) ?? [])
                         : [];
                     const isBatch = !!m.batch_id && (m.batch_total ?? batchMessages.length) > 1;
                     if (
                         isBatch &&
-                        filteredMessages.findIndex((message) => message.batch_id === m.batch_id) !== index
+                        firstBatchIndexMap.get(m.batch_id!) !== index
                     ) {
                         return null;
                     }

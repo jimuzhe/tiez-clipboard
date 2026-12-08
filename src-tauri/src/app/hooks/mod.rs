@@ -62,12 +62,11 @@ fn quick_paste_index_from_vk(vk: u32) -> Option<usize> {
 fn quick_paste_modifier_from_settings() -> String {
     if let Some(handle) = GLOBAL_APP_HANDLE.get() {
         let settings = handle.state::<SettingsState>();
-        return settings
-            .quick_paste_modifier
-            .lock()
-            .unwrap()
-            .clone()
-            .to_ascii_lowercase();
+        // Never block inside WH_KEYBOARD_LL: use try_lock so OS keyboard input
+        // cannot stall if another thread is updating settings.
+        if let Ok(guard) = settings.quick_paste_modifier.try_lock() {
+            return guard.to_ascii_lowercase();
+        }
     }
 
     "disabled".to_string()
@@ -258,13 +257,6 @@ pub unsafe extern "system" fn keyboard_proc(
 
         // 4. Quick Paste by Modifier+Number
         {
-            let ctrl_down = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
-            let alt_down = (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0;
-            let shift_down = (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
-            let win_down = (GetAsyncKeyState(VK_LWIN.0 as i32) as u16 & 0x8000 != 0)
-                || (GetAsyncKeyState(VK_RWIN.0 as i32) as u16 & 0x8000 != 0);
-            let quick_paste_modifier = quick_paste_modifier_from_settings();
-
             if is_up
                 && matches!(
                     vk,
@@ -284,8 +276,14 @@ pub unsafe extern "system" fn keyboard_proc(
                     }
                 }
 
-                if is_down
-                    && quick_paste_modifier_active(
+                if is_down {
+                    let ctrl_down = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
+                    let alt_down = (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0;
+                    let shift_down = (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
+                    let win_down = (GetAsyncKeyState(VK_LWIN.0 as i32) as u16 & 0x8000 != 0)
+                        || (GetAsyncKeyState(VK_RWIN.0 as i32) as u16 & 0x8000 != 0);
+                    let quick_paste_modifier = quick_paste_modifier_from_settings();
+                    if quick_paste_modifier_active(
                         &quick_paste_modifier,
                         ctrl_down,
                         alt_down,
@@ -319,6 +317,7 @@ pub unsafe extern "system" fn keyboard_proc(
                     }
 
                     return LRESULT(1);
+                    }
                 }
             }
         }

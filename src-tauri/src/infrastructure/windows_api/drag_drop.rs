@@ -1,5 +1,5 @@
 use std::{
-    cell::UnsafeCell,
+    cell::{RefCell, UnsafeCell},
     ffi::{c_void, OsString},
     os::windows::ffi::OsStringExt,
     path::PathBuf,
@@ -30,7 +30,7 @@ use windows::{
         },
         UI::{
             Shell::{
-                DragFinish, DragQueryFileW, CFSTR_FILECONTENTS, CFSTR_FILEDESCRIPTORW,
+                DragQueryFileW, CFSTR_FILECONTENTS, CFSTR_FILEDESCRIPTORW,
                 CFSTR_INETURLA, CFSTR_INETURLW, HDROP,
             },
             WindowsAndMessaging::EnumChildWindows,
@@ -188,11 +188,11 @@ impl EmojiDropTarget {
         }
     }
 
-    unsafe fn iterate_file_paths(data_obj: &IDataObject) -> Option<(Vec<PathBuf>, HDROP)> {
+    unsafe fn iterate_file_paths(data_obj: &IDataObject) -> Option<Vec<PathBuf>> {
         let drop_format = Self::format_etc(CF_HDROP.0, -1, TYMED_HGLOBAL.0 as u32);
 
         match data_obj.GetData(&drop_format) {
-            Ok(medium) => {
+            Ok(mut medium) => {
                 let hdrop = HDROP(medium.u.hGlobal.0 as _);
                 let item_count = DragQueryFileW(hdrop, 0xFFFFFFFF, None);
                 let mut paths = Vec::new();
@@ -205,7 +205,9 @@ impl EmojiDropTarget {
                     paths.push(OsString::from_wide(&path_buf[0..character_count]).into());
                 }
 
-                Some((paths, hdrop))
+                // Properly release the COM STGMEDIUM (respecting pUnkForRelease) instead of DragFinish.
+                ReleaseStgMedium(&mut medium);
+                Some(paths)
             }
             Err(_) => None,
         }
@@ -274,6 +276,11 @@ impl EmojiDropTarget {
         };
 
         let hglobal = medium.u.hGlobal;
+        let total_size = GlobalSize(hglobal);
+        if total_size < std::mem::size_of::<u32>() {
+            ReleaseStgMedium(&mut medium);
+            return out;
+        }
         let ptr = GlobalLock(hglobal) as *const FileGroupDescriptorW;
         if ptr.is_null() {
             ReleaseStgMedium(&mut medium);
@@ -281,8 +288,12 @@ impl EmojiDropTarget {
         }
 
         let count = (*ptr).cItems as usize;
+        let max_items = total_size
+            .saturating_sub(std::mem::size_of::<u32>())
+            / std::mem::size_of::<FileDescriptorW>();
+        let safe_count = count.min(max_items);
         let first = (*ptr).fgd.as_ptr();
-        let descriptors = std::slice::from_raw_parts(first, count);
+        let descriptors = std::slice::from_raw_parts(first, safe_count);
         for (index, descriptor) in descriptors.iter().enumerate() {
             let name_end = descriptor
                 .cFileName
@@ -515,7 +526,7 @@ impl IDropTarget_Impl for EmojiDropTarget_Impl {
 
         let data_obj = pDataObj.as_ref().expect("Received null IDataObject");
 
-        if let Some((paths, hdrop)) = unsafe { EmojiDropTarget::iterate_file_paths(data_obj) } {
+        if let Some(paths) = unsafe { EmojiDropTarget::iterate_file_paths(data_obj) } {
             let paths: Vec<String> = paths
                 .into_iter()
                 .map(|p| p.to_string_lossy().to_string())
@@ -523,7 +534,6 @@ impl IDropTarget_Impl for EmojiDropTarget_Impl {
             if !paths.is_empty() {
                 EmojiDropTarget::emit_file_drop(self.app_handle.as_ref(), paths);
             }
-            unsafe { DragFinish(hdrop) };
         } else {
             let virtual_files = unsafe { EmojiDropTarget::read_virtual_files(data_obj) };
             if !virtual_files.is_empty() {
@@ -562,11 +572,19 @@ impl IDropTarget_Impl for EmojiDropTarget_Impl {
     }
 }
 
+thread_local! {
+    static ACTIVE_DRAG_CONTROLLER: RefCell<Option<DragDropController>> = const { RefCell::new(None) };
+}
+
 pub fn register_emoji_drag_drop(app_handle: AppHandle) {
     if let Some(window) = app_handle.get_webview_window("main") {
         if let Ok(hwnd) = window.hwnd() {
             let controller = DragDropController::new(hwnd, app_handle);
-            std::mem::forget(controller);
+            // Replacing the stored controller drops and revokes any prior registration
+            // cleanly across light-mode WebView rebuilds instead of leaking it.
+            ACTIVE_DRAG_CONTROLLER.with(|slot| {
+                *slot.borrow_mut() = Some(controller);
+            });
         }
     }
 }

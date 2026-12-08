@@ -641,13 +641,26 @@ impl PipelineStage for DistributionStage {
             if let Some(path) =
                 crate::services::content_handler::existing_file_path_from_content(&entry.content)
             {
-                crate::services::content_handler::register_file_preview_watch(
-                    ctx.app_handle.clone(),
-                    entry.id,
-                    path,
-                    entry.content_type.clone(),
-                    true,
-                );
+                // Internal content-addressed attachments and session images are immutable;
+                // only watch external user files so copying screenshots does not spin watchers.
+                let data_dir = ctx
+                    .app_handle
+                    .state::<AppDataDir>()
+                    .0
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                let attachments_dir = data_dir.join("attachments");
+                let session_dir = session_storage_root(&data_dir);
+                if !path.starts_with(&attachments_dir) && !path.starts_with(&session_dir) {
+                    crate::services::content_handler::register_file_preview_watch(
+                        ctx.app_handle.clone(),
+                        entry.id,
+                        path,
+                        entry.content_type.clone(),
+                        true,
+                    );
+                }
             }
         }
     }

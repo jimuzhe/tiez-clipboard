@@ -56,11 +56,11 @@ export const useSplitView = ({ enabled, listVisible, items, selectedItemId, isKe
     document.documentElement.classList.toggle("split-view-active", active);
   }, [active]);
 
-  // Keyboard navigation drives the pane while the arrow keys are in use.
+  // Cancel any pending hover dwell when keyboard navigation takes over;
+  // detailItem derives the keyboard selection synchronously below so hovering
+  // never triggers a second full-App re-render via setFocusedId.
   useEffect(() => {
     if (!isKeyboardMode || selectedItemId == null) return;
-    setFocusedId(selectedItemId);
-    // A hover that was about to retarget the pane is overtaken by the keys.
     const dwell = dwellRef.current;
     window.clearTimeout(dwell.timer);
     dwell.id = null;
@@ -110,9 +110,9 @@ export const useSplitView = ({ enabled, listVisible, items, selectedItemId, isKe
 
   const detailItem = useMemo(() => {
     if (!active || items.length === 0) return null;
-    const targetId = lockedId ?? focusedId;
+    const targetId = lockedId ?? (isKeyboardMode && selectedItemId != null ? selectedItemId : focusedId);
     return items.find((item) => item.id === targetId) ?? items[0];
-  }, [active, items, focusedId, lockedId]);
+  }, [active, items, focusedId, lockedId, isKeyboardMode, selectedItemId]);
 
   return {
     splitActive: active,

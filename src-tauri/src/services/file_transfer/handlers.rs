@@ -137,6 +137,7 @@ fn prune_upload_sessions(sessions: &mut std::collections::HashMap<String, std::p
         if let Some(path) = sessions.remove(&upload_id) {
             let _ = std::fs::remove_file(path);
         }
+        release_upload_lock(&upload_id);
     }
 
     while sessions.len() >= MAX_UPLOAD_SESSIONS {
@@ -146,6 +147,7 @@ fn prune_upload_sessions(sessions: &mut std::collections::HashMap<String, std::p
         if let Some(path) = sessions.remove(&upload_id) {
             let _ = std::fs::remove_file(path);
         }
+        release_upload_lock(&upload_id);
     }
 }
 
@@ -208,6 +210,15 @@ fn parse_single_byte_range(value: &str, total_size: u64) -> Option<(u64, u64)> {
     (end >= start).then_some((start, end))
 }
 
+fn query_auth_token(request: &Request) -> Option<String> {
+    request
+        .uri()
+        .query()
+        .and_then(|query| query.split('&').find_map(|part| part.strip_prefix("auth=")))
+        .and_then(|value| urlencoding::decode(value).ok())
+        .map(|value| value.into_owned())
+}
+
 fn request_token(request: &Request) -> Option<String> {
     if let Some(value) = request
         .headers()
@@ -218,13 +229,8 @@ fn request_token(request: &Request) -> Option<String> {
         return Some(value.to_string());
     }
 
-    if let Some(value) = request
-        .uri()
-        .query()
-        .and_then(|query| query.split('&').find_map(|part| part.strip_prefix("auth=")))
-        .and_then(|value| urlencoding::decode(value).ok())
-    {
-        return Some(value.into_owned());
+    if let Some(value) = query_auth_token(request) {
+        return Some(value);
     }
 
     request
@@ -237,6 +243,15 @@ fn request_token(request: &Request) -> Option<String> {
                 (name == "tiez_ft_session").then(|| value.to_string())
             })
         })
+}
+
+fn should_issue_session_cookie(
+    is_preflight: bool,
+    authenticated: bool,
+    query_token_valid: bool,
+    status: StatusCode,
+) -> bool {
+    !is_preflight && authenticated && query_token_valid && status != StatusCode::UNAUTHORIZED
 }
 
 fn apply_security_headers(response: &mut Response) {
@@ -291,18 +306,17 @@ pub async fn require_session(
         .map(|token| token.clone())
         .unwrap_or_default();
     let supplied = request_token(&request);
-    let from_query = request
-        .uri()
-        .query()
-        .is_some_and(|query| query.split('&').any(|part| part.starts_with("auth=")));
+    let query_token_valid = !expected.is_empty()
+        && query_auth_token(&request)
+            .as_deref()
+            .is_some_and(|token| constant_time_eq(token.as_bytes(), expected.as_bytes()));
+    let authenticated = !expected.is_empty()
+        && supplied
+            .as_deref()
+            .is_some_and(|token| constant_time_eq(token.as_bytes(), expected.as_bytes()));
 
     let is_preflight = request.method() == Method::OPTIONS;
-    let mut response = if is_preflight
-        || (!expected.is_empty()
-            && supplied
-                .as_deref()
-                .is_some_and(|token| constant_time_eq(token.as_bytes(), expected.as_bytes())))
-    {
+    let mut response = if is_preflight || authenticated {
         next.run(request).await
     } else {
         (
@@ -312,7 +326,12 @@ pub async fn require_session(
             .into_response()
     };
 
-    if from_query && response.status() != StatusCode::UNAUTHORIZED {
+    if should_issue_session_cookie(
+        is_preflight,
+        authenticated,
+        query_token_valid,
+        response.status(),
+    ) {
         if let Ok(cookie) = HeaderValue::from_str(&format!(
             "tiez_ft_session={}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800",
             expected
@@ -358,7 +377,7 @@ fn with_cors(mut response: axum::response::Response) -> axum::response::Response
     );
     headers.insert(
         header::ACCESS_CONTROL_ALLOW_HEADERS,
-        HeaderValue::from_static("*"),
+        HeaderValue::from_static("Authorization, Content-Type"),
     );
     response
 }
@@ -494,7 +513,15 @@ pub async fn handle_socket(socket: WebSocket, state: Arc<AppState>, sealed_mode:
     let key = state.lan_key;
 
     let mut send_task = tokio::spawn(async move {
-        while let Ok(msg) = rx.recv().await {
+        loop {
+            let msg = match rx.recv().await {
+                Ok(msg) => msg,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    // Burst exceeded broadcast buffer: ask the client to catch up instead of dropping it.
+                    r#"{"type":"resync"}"#.to_string()
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            };
             let frame = if sealed_mode {
                 match sealed::seal(&key, "ws", msg.as_bytes()) {
                     Some(boxed) => WsMessage::Binary(boxed.into()),
@@ -503,8 +530,10 @@ pub async fn handle_socket(socket: WebSocket, state: Arc<AppState>, sealed_mode:
             } else {
                 WsMessage::Text(msg.into())
             };
-            if sender.send(frame).await.is_err() {
-                break;
+            match tokio::time::timeout(std::time::Duration::from_secs(15), sender.send(frame)).await
+            {
+                Ok(Ok(())) => {}
+                _ => break,
             }
         }
     });
@@ -1712,6 +1741,43 @@ mod tests {
         assert_eq!(parse_single_byte_range("bytes=0-1,4-5", 100), None);
         assert_eq!(parse_single_byte_range("bytes=0-", 0), None);
     }
+
+    #[test]
+    fn session_cookie_is_never_issued_on_preflight_or_unauthenticated_requests() {
+        // Unauthenticated OPTIONS preflight with ?auth=x must NOT receive a cookie.
+        assert!(!should_issue_session_cookie(
+            true,
+            false,
+            false,
+            StatusCode::NO_CONTENT
+        ));
+        assert!(!should_issue_session_cookie(
+            true,
+            true,
+            true,
+            StatusCode::NO_CONTENT
+        ));
+        assert!(!should_issue_session_cookie(
+            false,
+            false,
+            false,
+            StatusCode::UNAUTHORIZED
+        ));
+        // Authenticated via header/cookie while carrying bogus ?auth=x must NOT re-issue cookie.
+        assert!(!should_issue_session_cookie(
+            false,
+            true,
+            false,
+            StatusCode::OK
+        ));
+        // Valid authenticated non-preflight request with matching ?auth= token issues cookie.
+        assert!(should_issue_session_cookie(
+            false,
+            true,
+            true,
+            StatusCode::OK
+        ));
+    }
 }
 
 static UPLOAD_LOCKS: std::sync::LazyLock<
@@ -1742,11 +1808,30 @@ static COMPLETED_UPLOADS: std::sync::LazyLock<
 > = std::sync::LazyLock::new(Default::default);
 const COMPLETED_UPLOAD_MEMORY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
+pub(super) fn clear_upload_locks() {
+    UPLOAD_LOCKS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+}
+
+const MAX_COMPLETED_UPLOADS: usize = 1024;
+
 fn remember_completed_upload(upload_id: &str) {
     let mut completed = COMPLETED_UPLOADS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     completed.retain(|_, at| at.elapsed() < COMPLETED_UPLOAD_MEMORY);
+    while completed.len() >= MAX_COMPLETED_UPLOADS {
+        let Some(oldest_key) = completed
+            .iter()
+            .min_by_key(|(_, at)| **at)
+            .map(|(k, _)| k.clone())
+        else {
+            break;
+        };
+        completed.remove(&oldest_key);
+    }
     completed.insert(upload_id.to_string(), std::time::Instant::now());
 }
 

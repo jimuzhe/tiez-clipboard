@@ -28,29 +28,34 @@ static SEQ: AtomicU32 = AtomicU32::new(1);
 static LAST_SIG: OnceLock<Mutex<u64>> = OnceLock::new();
 const CLIPBOARD_SIG_MAX_BYTES: usize = 32 * 1024;
 
+fn truncate_utf8_prefix(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
 fn compute_clipboard_signature() -> u64 {
     let mut hasher = DefaultHasher::new();
 
     #[cfg(target_os = "macos")]
     autoreleasepool(|_| {
         let pb = NSPasteboard::generalPasteboard();
-        // We only hash a small part of the string for signature if it's text.
-        // For performance, we prefer checking the change count first if available,
-        // but for deduplication we still need a signature.
         if let Some(text) = unsafe { pb.stringForType(NSPasteboardTypeString) } {
             let s = text.to_string();
-            let len = s.len().min(CLIPBOARD_SIG_MAX_BYTES);
-            s[..len].hash(&mut hasher);
+            truncate_utf8_prefix(&s, CLIPBOARD_SIG_MAX_BYTES).hash(&mut hasher);
         } else if let Some(html) = unsafe { pb.stringForType(NSPasteboardTypeHTML) } {
             let s = html.to_string();
-            let len = s.len().min(CLIPBOARD_SIG_MAX_BYTES);
-            s[..len].hash(&mut hasher);
+            truncate_utf8_prefix(&s, CLIPBOARD_SIG_MAX_BYTES).hash(&mut hasher);
         } else if unsafe { pb.dataForType(NSPasteboardTypeRTF).is_some() } {
             "__RTF__".hash(&mut hasher);
         } else if unsafe { pb.dataForType(NSPasteboardTypeRTFD).is_some() } {
             "__RTFD__".hash(&mut hasher);
         } else {
-            // Check for image types too
             if unsafe { pb.dataForType(NSPasteboardTypePNG).is_some() } {
                 "__IMAGE_PNG__".hash(&mut hasher);
             }
@@ -60,9 +65,29 @@ fn compute_clipboard_signature() -> u64 {
     hasher.finish()
 }
 
-/// changeCount of a pasteboard write TieZ made that must not be recorded
-/// (restoring the user's previous clipboard after a transient paste).
+/// changeCount of a pasteboard write TieZ made that must not be recorded.
 static OWN_CHANGE_COUNT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(-1);
+/// Active TieZ pasteboard write count so multi-step writes cannot be captured mid-flight.
+static OWN_WRITES_IN_PROGRESS: AtomicU32 = AtomicU32::new(0);
+
+/// RAII guard marking a TieZ pasteboard write as our own from start until the
+/// final changeCount is recorded on drop.
+pub struct OwnPasteboardWrite;
+
+pub fn begin_own_write() -> OwnPasteboardWrite {
+    OWN_WRITES_IN_PROGRESS.fetch_add(1, Ordering::SeqCst);
+    OwnPasteboardWrite
+}
+
+impl Drop for OwnPasteboardWrite {
+    fn drop(&mut self) {
+        #[cfg(target_os = "macos")]
+        {
+            OWN_CHANGE_COUNT.store(change_count(), Ordering::SeqCst);
+        }
+        OWN_WRITES_IN_PROGRESS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 /// NSPasteboard's change counter (bumped on every write by any app).
 pub fn change_count() -> isize {
@@ -88,15 +113,18 @@ pub fn pasteboard_change_state() -> (isize, u64) {
             .types()
             .filter(|types| types.count() > 0)
             .map(|types| {
-                let mut hasher = DefaultHasher::new();
+                // Order-independent hash over declared UTIs without allocating Strings.
+                let mut acc: u64 = 0;
                 for pasteboard_type in types.iter() {
-                    pasteboard_type.to_string().hash(&mut hasher);
+                    let mut hasher = DefaultHasher::new();
+                    let utf8 = unsafe { std::ffi::CStr::from_ptr(pasteboard_type.UTF8String()) };
+                    utf8.to_bytes().hash(&mut hasher);
+                    acc ^= hasher.finish();
                 }
-                let sig = hasher.finish();
-                if sig == 0 {
+                if acc == 0 {
                     1
                 } else {
-                    sig
+                    acc
                 }
             })
             .unwrap_or(0);
@@ -107,11 +135,15 @@ pub fn pasteboard_change_state() -> (isize, u64) {
     (0, 0)
 }
 
-/// The pasteboard still holds the write restore_pasteboard marked as TieZ's own.
+/// The pasteboard holds a write TieZ is performing or marked as its own.
 pub fn is_own_change() -> bool {
+    if OWN_WRITES_IN_PROGRESS.load(Ordering::SeqCst) > 0 {
+        return true;
+    }
     #[cfg(target_os = "macos")]
     return autoreleasepool(|_| {
-        NSPasteboard::generalPasteboard().changeCount() as isize == OWN_CHANGE_COUNT.load(Ordering::SeqCst)
+        NSPasteboard::generalPasteboard().changeCount() as isize
+            == OWN_CHANGE_COUNT.load(Ordering::SeqCst)
     });
 
     #[cfg(not(target_os = "macos"))]
@@ -197,10 +229,21 @@ pub fn restore_pasteboard(snapshot: &PasteboardSnapshot) -> Result<(), String> {
 pub fn set_private_text(text: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     return autoreleasepool(|_| {
+        use objc2_app_kit::NSPasteboardItem;
+        let _own = begin_own_write();
         let pb = NSPasteboard::generalPasteboard();
         pb.clearContents();
-        let written = pb.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString })
-            && pb.setString_forType(&NSString::from_str(""), &NSString::from_str("org.nspasteboard.ConcealedType"));
+        let item = NSPasteboardItem::new();
+        let ok = item.setString_forType(&NSString::from_str(text), unsafe {
+            NSPasteboardTypeString
+        }) && item.setString_forType(
+            &NSString::from_str(""),
+            &NSString::from_str("org.nspasteboard.ConcealedType"),
+        );
+        let written = ok
+            && pb.writeObjects(&NSArray::from_retained_slice(&[
+                ProtocolObject::from_retained(item),
+            ]));
         if written {
             Ok(())
         } else {
@@ -289,13 +332,7 @@ pub fn get_clipboard_files() -> Option<Vec<String>> {
     #[cfg(target_os = "macos")]
     return autoreleasepool(|_| {
         let pb = NSPasteboard::generalPasteboard();
-        let class_objs = unsafe {
-            let ns_url_class: *const objc2::runtime::AnyClass = NSURL::class();
-            NSArray::from_retained_slice(&[Retained::from_raw(
-                ns_url_class as *mut objc2::runtime::AnyClass,
-            )
-            .unwrap()])
-        };
+        let class_objs = NSArray::from_slice(&[NSURL::class()]);
         let options = NSDictionary::<NSString, objc2::runtime::AnyObject>::new();
         let items = unsafe { pb.readObjectsForClasses_options(&class_objs, Some(&options)) };
 
@@ -577,20 +614,26 @@ pub fn convert_rtf_to_html(rtf_bytes: &[u8]) -> Option<String> {
             .spawn()
             .ok()?;
 
-        if let Some(stdin) = child.stdin.as_mut() {
-            if stdin.write_all(rtf_bytes).is_err() {
+        // Write stdin on a separate thread and close it so large RTF (>64 KB)
+        // cannot deadlock with `textutil` writing stdout concurrently.
+        let mut stdin = match child.stdin.take() {
+            Some(s) => s,
+            None => {
                 let _ = child.kill();
                 let _ = child.wait();
                 return None;
             }
-        } else {
-            let _ = child.kill();
-            let _ = child.wait();
-            return None;
-        }
+        };
+        let input_bytes = rtf_bytes.to_vec();
+        let writer = std::thread::spawn(move || {
+            let ok = stdin.write_all(&input_bytes).is_ok();
+            drop(stdin);
+            ok
+        });
 
         let output = child.wait_with_output().ok()?;
-        if !output.status.success() {
+        let write_ok = writer.join().unwrap_or(false);
+        if !write_ok || !output.status.success() {
             return None;
         }
 

@@ -29,13 +29,11 @@ struct NetworkSnapshot {
 }
 
 fn network_snapshot() -> Option<NetworkSnapshot> {
-    let mut interfaces = crate::infrastructure::net_interfaces::list_afinet_netifas()?;
-    interfaces.retain(|(_, ip)| !ip.is_loopback() && !ip.is_unspecified());
-    interfaces.sort();
-    interfaces.dedup();
+    // Only `default_address` is observed; avoid calling `getifaddrs` twice per poll.
+    let default_address = crate::infrastructure::net_interfaces::local_ip();
     Some(NetworkSnapshot {
-        interfaces,
-        default_address: crate::infrastructure::net_interfaces::local_ip(),
+        interfaces: Vec::new(),
+        default_address,
     })
 }
 
@@ -98,11 +96,15 @@ pub fn start_network_recovery(app: AppHandle) {
         let mut detector = RecoveryDetector::default();
         loop {
             let wake = WAKE_REQUESTED.swap(false, Ordering::Relaxed);
+            if wake {
+                // Give Wi-Fi / DHCP a brief window to settle after system wake so
+                // recovery does not fire against a dead NIC and burn RECOVERY_COOLDOWN.
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+            }
             if detector.observe(network_snapshot(), Instant::now(), SystemTime::now(), wake) {
                 crate::info!(">>> [SYNC] Recovering connections after network change or wake");
+                crate::services::cloud_sync::reset_http_client_pool();
                 crate::services::mqtt_sub::recover_mqtt_connection(app.clone());
-                // Each WebDAV cycle creates a fresh HTTP client. Queue a pull instead of
-                // cancelling a possibly in-flight upload or starting a second sync task.
                 crate::services::cloud_sync::request_cloud_sync(app.clone());
             }
             tokio::select! {

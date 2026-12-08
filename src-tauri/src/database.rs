@@ -179,11 +179,11 @@ pub fn init_db(path: &str) -> Result<Connection> {
         "
         PRAGMA journal_mode = WAL;
         PRAGMA synchronous = NORMAL;
-        PRAGMA auto_vacuum = FULL;
+        PRAGMA auto_vacuum = INCREMENTAL;
+        PRAGMA journal_size_limit = 67108864;
         PRAGMA busy_timeout = 5000;
-        PRAGMA mmap_size = 268435456;
         PRAGMA temp_store = MEMORY;
-        PRAGMA cache_size = -64000;
+        PRAGMA cache_size = -16000;
     ",
     )?;
 
@@ -279,6 +279,15 @@ pub(crate) const CHANGED_DEFAULTS: &[(&str, &str, &str)] = &[
 pub const AUTOSTART_PENDING_KEY: &str = "app.autostart_pending";
 
 pub fn seed_defaults(conn: &Connection) -> Result<()> {
+    // Batch all default setting inserts into a single transaction so startup
+    // doesn't pay 60+ individual autocommit fsyncs.
+    let tx = conn.unchecked_transaction()?;
+    seed_defaults_inner(&tx)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn seed_defaults_inner(conn: &Connection) -> Result<()> {
     // Every release has seeded app.hotkey, so only a new (or reset) database
     // lacks it. (Migrations may already have written other keys.)
     let fresh: bool = conn.query_row(

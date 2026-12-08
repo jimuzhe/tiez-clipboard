@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
@@ -356,12 +356,14 @@ const EmojiPanel = ({ t, language = "zh", favorites, setFavorites, activeTab, se
   const flatEmoji = useMemo(() => emojiGroups.flatMap((g) => g.emojis), [emojiGroups]);
   const hasFavorites = favorites.length > 0;
 
+  const favoritesRef = useRef(favorites);
+  favoritesRef.current = favorites;
+
   const persistFavorites = (updater: string[] | ((prev: string[]) => string[])) => {
-    setFavorites((prev) => {
-      const next = typeof updater === "function" ? updater(prev) : updater;
-      saveSetting("app.emoji_favorites", JSON.stringify(next));
-      return next;
-    });
+    const next = typeof updater === "function" ? updater(favoritesRef.current) : updater;
+    favoritesRef.current = next;
+    setFavorites(next);
+    saveSetting("app.emoji_favorites", JSON.stringify(next));
   };
 
   const removeFavoritePath = (path: string) => {
@@ -376,10 +378,11 @@ const EmojiPanel = ({ t, language = "zh", favorites, setFavorites, activeTab, se
     invoke<string[]>("list_emoji_favorites")
       .then((diskPaths) => {
         if (cancelled) return;
-        const merged = Array.from(new Set([...favorites, ...(Array.isArray(diskPaths) ? diskPaths : [])]));
+        const current = favoritesRef.current;
+        const merged = Array.from(new Set([...current, ...(Array.isArray(diskPaths) ? diskPaths : [])]));
         if (
-          merged.length === favorites.length &&
-          merged.every((path, index) => path === favorites[index])
+          merged.length === current.length &&
+          merged.every((path, index) => path === current[index])
         ) {
           return;
         }
@@ -390,7 +393,7 @@ const EmojiPanel = ({ t, language = "zh", favorites, setFavorites, activeTab, se
     return () => {
       cancelled = true;
     };
-  }, [activeTab, favorites]);
+  }, [activeTab]);
 
   const addFavoritePaths = async (paths: string[]) => {
     const normalized = Array.from(

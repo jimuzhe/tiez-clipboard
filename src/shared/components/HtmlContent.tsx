@@ -53,6 +53,11 @@ const stripPreviewLayoutFromCssText = (cssText: string): string => {
 
 const stripUnsafeCssText = (cssText: string): string => {
   return cssText
+    // Strip CSS comments and HTML comment tokens first so `u/**/rl(...)` or `</st<!--yle>` cannot split tokens.
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/<!--|-->/g, "")
+    // Neutralize backslash-escaped keywords like `@\69 mport` or `u\72 l(...)` by disallowing `@import` / `expression` / unsafe `url`.
+    .replace(/@(?:\\?[iI]|\\0*69\s?)(?:\\?[mM]|\\0*6[dD]\s?)(?:\\?[pP]|\\0*70\s?)(?:\\?[oO]|\\0*6[fF]\s?)(?:\\?[rR]|\\0*72\s?)(?:\\?[tT]|\\0*74\s?)\s+[^;]+;?/gi, "")
     .replace(/@import\s+[^;]+;?/gi, "")
     .replace(/expression\s*\([^)]*\)/gi, "")
     .replace(/(^|[;{])\s*(?:position|z-index|inset|top|right|bottom|left)\s*:\s*[^;}]+;?/gi, "$1")
@@ -65,6 +70,8 @@ const stripUnsafeCssText = (cssText: string): string => {
           : "none";
       }
     )
+    // Escape `<` so mutated CSS can never break out of a `<style>` element.
+    .replace(/</g, "\\3c ")
     .replace(/;\s*;/g, ";")
     .replace(/^;+|;+$/g, "")
     .trim();
@@ -134,18 +141,36 @@ const resolveImgSource = (el: Element): string | null => {
 };
 
 const SANITIZE_CACHE_LIMIT = 100;
-// Keyed by the HTML string itself: engines cache a string's hash, so lookups
-// stay cheap for the same item, unlike re-hashing every character per render.
-type SanitizedHtml = { html: string; hasRenderable: boolean; hasSourceStyles: boolean };
+type SanitizedHtml = {
+  html: string;
+  sourceStyles: string[];
+  hasRenderable: boolean;
+  hasSourceStyles: boolean;
+};
 const sanitizeCaches = {
   preview: new Map<string, SanitizedHtml>(),
   full: new Map<string, SanitizedHtml>()
 };
 
-const sanitizeHTML = (html: string, preview?: boolean) => {
+const hashHtmlKey = (input: string): string => {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `${(hash >>> 0).toString(36)}:${input.length}`;
+};
+
+export const sanitizeHTML = (html: string, preview?: boolean): SanitizedHtml => {
   const sanitizeCache = preview ? sanitizeCaches.preview : sanitizeCaches.full;
-  const cached = sanitizeCache.get(html);
-  if (cached) return cached;
+  const cacheKey = hashHtmlKey(html);
+  const cached = sanitizeCache.get(cacheKey);
+  if (cached) {
+    // True LRU touch
+    sanitizeCache.delete(cacheKey);
+    sanitizeCache.set(cacheKey, cached);
+    return cached;
+  }
 
   const parser = new DOMParser();
 
@@ -193,23 +218,30 @@ const sanitizeHTML = (html: string, preview?: boolean) => {
 
   const doc = parser.parseFromString(processedHtml, "text/html");
 
-  // Keep formatting styles, but remove active/embedded content. Author styles are
-  // rendered inside a ShadowRoot below, so their selectors cannot leak into TieZ.
+  // Keep formatting styles, but remove active/embedded/rawtext/foreign-namespace
+  // content so serialization can never trigger mutation XSS on re-parse.
   doc
     .querySelectorAll(
-      "script, iframe, frame, object, embed, form, input, button, textarea, select, option, base, template, svg, math"
+      "script, iframe, frame, frameset, object, embed, applet, form, input, button, textarea, select, option, base, template, svg, math, noscript, noembed, noframes, xmp, title, plaintext"
     )
     .forEach(el => el.remove());
+
+  // Extract author <style> sheets out of the DOM and mount them later via
+  // `styleEl.textContent` so mutated CSS rawtext is never parsed as HTML.
+  const sourceStyles: string[] = [];
   doc.querySelectorAll("style").forEach((style) => {
-    if (isOfficeStyleDefinitionText(style.textContent || "")) {
-      style.remove();
+    const rawCss = style.textContent || "";
+    style.remove();
+    if (!rawCss.trim() || isOfficeStyleDefinitionText(rawCss)) {
       return;
     }
-    if (preview && style.textContent) {
-      style.textContent = stripPreviewLayoutFromCssText(stripFontSizeFromCssText(style.textContent));
+    let cleanedCss = rawCss;
+    if (preview) {
+      cleanedCss = stripPreviewLayoutFromCssText(stripFontSizeFromCssText(cleanedCss));
     }
-    if (style.textContent) {
-      style.textContent = stripUnsafeCssText(style.textContent);
+    cleanedCss = stripUnsafeCssText(cleanedCss);
+    if (cleanedCss) {
+      sourceStyles.push(cleanedCss);
     }
   });
   doc.querySelectorAll("meta, link, xml").forEach((el) => el.remove());
@@ -238,10 +270,6 @@ const sanitizeHTML = (html: string, preview?: boolean) => {
     });
   }
 
-  // Move styles from head to body to ensure they are included in the final innerHTML
-  doc.head.querySelectorAll("style").forEach(style => {
-    doc.body.prepend(style);
-  });
   stripLeadingPreviewNoise(doc.body);
 
   const all = doc.querySelectorAll("*");
@@ -283,17 +311,18 @@ const sanitizeHTML = (html: string, preview?: boolean) => {
       el.setAttribute("referrerpolicy", "no-referrer");
       const resolvedSrc = resolveImgSource(el);
       if (resolvedSrc) {
-        if (el.getAttribute("src") !== resolvedSrc) {
-          el.setAttribute("src", resolvedSrc);
-        }
         const normalizedSrc = resolvedSrc.startsWith("//") ? `https:${resolvedSrc}` : resolvedSrc;
-        if (normalizedSrc !== resolvedSrc) {
-          el.setAttribute("src", normalizedSrc);
-        }
+        if (isUnsafeUrlAttr("src", normalizedSrc)) {
+          el.removeAttribute("src");
+        } else {
+          if (el.getAttribute("src") !== normalizedSrc) {
+            el.setAttribute("src", normalizedSrc);
+          }
 
-        const localSrc = toTauriLocalImageSrc(normalizedSrc);
-        if (localSrc && localSrc !== normalizedSrc) {
-          el.setAttribute("src", localSrc);
+          const localSrc = toTauriLocalImageSrc(normalizedSrc);
+          if (localSrc && localSrc !== normalizedSrc) {
+            el.setAttribute("src", localSrc);
+          }
         }
       }
     }
@@ -308,14 +337,15 @@ const sanitizeHTML = (html: string, preview?: boolean) => {
 
   // A style sheet, or styling on rows and cells: a table that only sets its
   // own width or outline still gets TieZ's cell look.
-  const hasSourceStyles = !!doc.body.querySelector("style, tr[style], th[style], td[style], [bgcolor]");
+  const hasSourceStyles =
+    sourceStyles.length > 0 || !!doc.body.querySelector("tr[style], th[style], td[style], [bgcolor]");
 
-  const result = { html: bodyHtml, hasRenderable, hasSourceStyles };
+  const result = { html: bodyHtml, sourceStyles, hasRenderable, hasSourceStyles };
   if (sanitizeCache.size >= SANITIZE_CACHE_LIMIT) {
     const firstKey = sanitizeCache.keys().next().value;
     if (firstKey) sanitizeCache.delete(firstKey);
   }
-  sanitizeCache.set(html, result);
+  sanitizeCache.set(cacheKey, result);
   return result;
 };
 
@@ -679,7 +709,7 @@ const watchThemeChanges = () => {
     });
   });
   for (const target of [document.documentElement, document.body]) {
-    themeObserver.observe(target, { attributes: true, attributeFilter: ["class", "data-theme", "style"] });
+    themeObserver.observe(target, { attributes: true, attributeFilter: ["class", "data-theme", "data-native-palette"] });
   }
 };
 
@@ -730,30 +760,44 @@ const HtmlContent = ({ htmlContent, fallbackText, className, style, preview, cla
       return scheduleRepair();
     }
     processedRef.current = { htmlContent, preview, fallbackText };
-    const { html: cleanHTML, hasRenderable, hasSourceStyles } = sanitizeHTML(htmlContent, preview);
+    const { html: cleanHTML, sourceStyles, hasRenderable, hasSourceStyles } = sanitizeHTML(htmlContent, preview);
     let shadowRoot = host.shadowRoot;
     if (!shadowRoot) {
       shadowRoot = host.attachShadow({ mode: "open" });
       shadowRoot.addEventListener("click", preventLinkNavigation);
       shadowRoot.addEventListener("auxclick", preventLinkNavigation);
     }
-    const renderedContent = !hasRenderable && fallbackText
-      ? `<div class="tiez-rich-root" dir="auto"></div>`
-      : `<div class="tiez-rich-root${hasSourceStyles ? " has-source-styles" : ""}" dir="auto">${cleanHTML}</div>`;
-    shadowRoot.innerHTML = `<style>${SHADOW_BASE_STYLE}${preview ? SHADOW_PREVIEW_STYLE : ""}</style>${renderedContent}`;
 
+    const baseStyleEl = document.createElement("style");
+    baseStyleEl.textContent = `${SHADOW_BASE_STYLE}${preview ? SHADOW_PREVIEW_STYLE : ""}`;
+
+    const rootEl = document.createElement("div");
+    rootEl.setAttribute("dir", "auto");
     if (!hasRenderable && fallbackText) {
-      const fallbackRoot = shadowRoot.querySelector(".tiez-rich-root");
-      if (fallbackRoot) fallbackRoot.textContent = fallbackText;
+      rootEl.className = "tiez-rich-root";
+      rootEl.textContent = fallbackText;
+      shadowRoot.replaceChildren(baseStyleEl, rootEl);
       mountedRichRoots.delete(shadowRoot);
       return;
     }
+
+    rootEl.className = `tiez-rich-root${hasSourceStyles ? " has-source-styles" : ""}`;
+    for (const css of sourceStyles) {
+      const styleEl = document.createElement("style");
+      styleEl.textContent = css;
+      rootEl.appendChild(styleEl);
+    }
+    const tpl = document.createElement("template");
+    tpl.innerHTML = cleanHTML;
+    rootEl.appendChild(tpl.content);
+    shadowRoot.replaceChildren(baseStyleEl, rootEl);
     return scheduleRepair();
   }, [htmlContent, fallbackText, isVisible, preview]);
 
   useEffect(() => {
-    const root = contentRef.current?.shadowRoot;
+    const host = contentRef.current;
     return () => {
+      const root = host?.shadowRoot;
       if (root) mountedRichRoots.delete(root);
     };
   }, []);

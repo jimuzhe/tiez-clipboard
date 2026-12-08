@@ -38,10 +38,21 @@ const KEY_LEN: usize = 32;
 // Option so a failed load (e.g. user denied Keychain access) is cached and we
 // never re-prompt within the same session.
 static MASTER_KEY: OnceLock<Option<[u8; KEY_LEN]>> = OnceLock::new();
+static MASTER_LESS_SAFE_KEY: OnceLock<Option<LessSafeKey>> = OnceLock::new();
+static SYSTEM_RANDOM: OnceLock<SystemRandom> = OnceLock::new();
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 pub(crate) fn fill_random(buf: &mut [u8]) -> Option<()> {
-    SystemRandom::new().fill(buf).ok()
+    SYSTEM_RANDOM.get_or_init(SystemRandom::new).fill(buf).ok()
+}
+
+fn get_master_less_safe_key() -> Option<&'static LessSafeKey> {
+    MASTER_LESS_SAFE_KEY
+        .get_or_init(|| {
+            let key = get_master_key()?;
+            UnboundKey::new(&AES_256_GCM, key).ok().map(LessSafeKey::new)
+        })
+        .as_ref()
 }
 
 /// AES-256-GCM; output is `ciphertext || 16-byte tag`.
@@ -247,11 +258,18 @@ fn load_or_create_file_key(filename: &str) -> Result<[u8; KEY_LEN], String> {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    std::fs::write(&path, key).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        use std::io::Write;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let mut file = opts.open(&path).map_err(|e| e.to_string())?;
+        file.write_all(&key).map_err(|e| e.to_string())?;
+        let _ = file.sync_all();
     }
     Ok(key)
 }
@@ -447,13 +465,15 @@ pub fn encrypt_value(plain: &str) -> Option<String> {
     }
     #[cfg(not(feature = "portable"))]
     {
-        let key = get_master_key()?;
+        let key = get_master_less_safe_key()?;
         let mut nonce_bytes = [0u8; NONCE_LEN];
         fill_random(&mut nonce_bytes)?;
-        let ciphertext = aes_gcm_seal(key, &nonce_bytes, &[], plain.as_bytes())?;
-        let mut packed = Vec::with_capacity(NONCE_LEN + ciphertext.len());
+        let nonce = Nonce::try_assume_unique_for_key(&nonce_bytes).ok()?;
+        let mut buf = plain.as_bytes().to_vec();
+        key.seal_in_place_append_tag(nonce, Aad::empty(), &mut buf).ok()?;
+        let mut packed = Vec::with_capacity(NONCE_LEN + buf.len());
         packed.extend_from_slice(&nonce_bytes);
-        packed.extend_from_slice(&ciphertext);
+        packed.extend_from_slice(&buf);
         let encoded = base64::engine::general_purpose::STANDARD.encode(packed);
         Some(format!("{ENCRYPT_PREFIX}{encoded}"))
     }
@@ -520,14 +540,46 @@ fn decrypt_modern_value_once(cipher: &str) -> Option<String> {
     if packed.len() <= NONCE_LEN {
         return None;
     }
-    let key = get_master_key()?;
+    let key = get_master_less_safe_key()?;
     let (nonce_bytes, ciphertext) = packed.split_at(NONCE_LEN);
-    let plain = aes_gcm_open(key, nonce_bytes, &[], ciphertext)?;
-    String::from_utf8(plain).ok()
+    let nonce = Nonce::try_assume_unique_for_key(nonce_bytes).ok()?;
+    let mut buf = ciphertext.to_vec();
+    let len = key.open_in_place(nonce, Aad::empty(), &mut buf).ok()?.len();
+    buf.truncate(len);
+    String::from_utf8(buf).ok()
 }
 
 /// Re-encrypt legacy `plain:` / Windows `dpapi:` blobs when they can be
 /// decrypted. Undecryptable ciphertext is intentionally left untouched.
+pub const LEGACY_CIPHER_MIGRATED_KEY: &str = "db.legacy_cipher_migrated_v1";
+
+/// Run `migrate_legacy_ciphertexts` at most once per database once the master
+/// key is available, skipping the full-table scan on subsequent launches.
+pub fn migrate_legacy_ciphertexts_once(conn: &rusqlite::Connection) -> Result<usize, String> {
+    if cfg!(feature = "portable") {
+        return Ok(0);
+    }
+    let already_done: bool = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            [LEGACY_CIPHER_MIGRATED_KEY],
+            |row| row.get::<_, String>(0),
+        )
+        .map(|v| v == "true")
+        .unwrap_or(false);
+    if already_done {
+        return Ok(0);
+    }
+    let upgraded = migrate_legacy_ciphertexts(conn)?;
+    if get_master_key().is_some() {
+        let _ = conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?1, 'true')",
+            [LEGACY_CIPHER_MIGRATED_KEY],
+        );
+    }
+    Ok(upgraded)
+}
+
 pub fn migrate_legacy_ciphertexts(conn: &rusqlite::Connection) -> Result<usize, String> {
     if cfg!(feature = "portable") {
         return Ok(0);
@@ -617,10 +669,7 @@ fn migrate_legacy_in_transaction(conn: &rusqlite::Connection) -> Result<usize, S
                     OR html_content LIKE 'plain:%'
                     OR content LIKE 'dpapi:%'
                     OR preview LIKE 'dpapi:%'
-                    OR html_content LIKE 'dpapi:%'
-                    OR content LIKE 'enc1:%'
-                    OR preview LIKE 'enc1:%'
-                    OR html_content LIKE 'enc1:%'",
+                    OR html_content LIKE 'dpapi:%'",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt

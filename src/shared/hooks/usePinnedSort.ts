@@ -59,6 +59,10 @@ export const usePinnedSort = ({
   useEffect(() => {
     if (isDraggingPinned) return;
     const next = rawPinnedItems.map((item) => item.id);
+    const prev = pinnedOrderRef.current;
+    if (prev.length === next.length && prev.every((id, i) => id === next[i])) {
+      return;
+    }
     setPinnedOrderIds(next);
     pinnedOrderRef.current = next;
   }, [rawPinnedItems, isDraggingPinned]);

@@ -1,5 +1,5 @@
 import { getAppliedNativePalette } from "../../../shared/config/themes";
-import { useRef, useId, useEffect, useLayoutEffect, useState, useMemo, memo } from "react";
+import { useRef, useId, useEffect, useLayoutEffect, useState, useMemo, useCallback, memo } from "react";
 import { createPortal } from "react-dom";
 import type { CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -56,14 +56,24 @@ import { originalImageSrc, useImageThumbnail, useVideoThumbnail } from "../../..
 const isSplitViewActive = () => document.body.classList.contains("split-view-active");
 
 // Snapshots that failed or timed out once go straight to HTML rendering on later
-// mounts; otherwise each remount retried, waited 700ms and flipped again.
+// mounts; keyed by compact hash+length so multi-MB SVG data URLs aren't retained.
 const failedSnapshotSrcs = new Set<string>();
+const failedSnapshotKey = (src: string): string => {
+    let hash = 2166136261;
+    for (let i = 0; i < src.length; i++) {
+        hash ^= src.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+    }
+    return `${(hash >>> 0).toString(36)}:${src.length}`;
+};
+const hasFailedSnapshot = (src: string) => failedSnapshotSrcs.has(failedSnapshotKey(src));
 const rememberFailedSnapshot = (src: string) => {
+    const key = failedSnapshotKey(src);
     if (failedSnapshotSrcs.size >= 200) {
         const oldest = failedSnapshotSrcs.values().next().value;
         if (oldest !== undefined) failedSnapshotSrcs.delete(oldest);
     }
-    failedSnapshotSrcs.add(src);
+    failedSnapshotSrcs.add(key);
 };
 import { getRichTextSnapshotDataUrl } from "../../../shared/lib/richTextSnapshot";
 import { getFileIcon as getSystemFileIcon, peekFileIcon } from "../../../shared/lib/fileIcon";
@@ -1007,8 +1017,13 @@ const ClipboardItem = ({
             .slice(0, 14);
     }, [isEditingTags, item.tags, localTagInput, tagSuggestions]);
 
-    useEffect(() => {
+    const reorderCleanupRef = useRef<(() => void) | null>(null);
+
+    const attachReorderFinishListeners = useCallback(() => {
+        reorderCleanupRef.current?.();
         const finishReorder = () => {
+            reorderCleanupRef.current?.();
+            reorderCleanupRef.current = null;
             if (!isReorderingRef.current) return;
             isReorderingRef.current = false;
             setIsReordering(false);
@@ -1022,9 +1037,16 @@ const ClipboardItem = ({
         };
         window.addEventListener("pointerup", finishReorder, true);
         window.addEventListener("pointercancel", finishReorder, true);
-        return () => {
+        reorderCleanupRef.current = () => {
             window.removeEventListener("pointerup", finishReorder, true);
             window.removeEventListener("pointercancel", finishReorder, true);
+        };
+    }, []);
+
+    useEffect(() => {
+        return () => {
+            reorderCleanupRef.current?.();
+            reorderCleanupRef.current = null;
             if (dragReleaseTimerRef.current) clearTimeout(dragReleaseTimerRef.current);
             if (dragGhostFrameRef.current !== null) cancelAnimationFrame(dragGhostFrameRef.current);
             dragGhostRef.current?.remove();
@@ -1197,7 +1219,7 @@ const ClipboardItem = ({
         compactMode,
         richTextSnapshotRenderMaxHeight
     ]);
-    const effectiveRichTextSnapshotSrc = !snapshotFailed && !(richTextSnapshotSrc && failedSnapshotSrcs.has(richTextSnapshotSrc))
+    const effectiveRichTextSnapshotSrc = !snapshotFailed && !(richTextSnapshotSrc && hasFailedSnapshot(richTextSnapshotSrc))
         ? richTextSnapshotSrc
         : null;
     const effectiveRichImageFallbackSrc = !richImageFallbackFailed
@@ -1577,7 +1599,12 @@ const ClipboardItem = ({
 
     useEffect(() => {
         if (!compactPreviewEnabled) {
-            void hideCompactPreview();
+            const ownedRequestId = hoverRequestIdRef.current;
+            if (ownedRequestId != null && compactPreviewPendingRequestId === ownedRequestId) {
+                void hideCompactPreview();
+            } else {
+                cancelHoverPreview();
+            }
         }
     }, [compactPreviewEnabled]);
 
@@ -2350,6 +2377,7 @@ const ClipboardItem = ({
                                 isDraggingRef.current = true;
                                 pointerDownPosRef.current = null;
                                 setIsReordering(true);
+                                attachReorderFinishListeners();
                                 void hideCompactPreview();
                                 dragControls.start(e);
                             }}
@@ -3004,6 +3032,7 @@ export default memo(ClipboardItem, (prevProps, nextProps) => {
         prevProps.quickPasteHint?.slot === nextProps.quickPasteHint?.slot &&
         prevProps.quickPasteHint?.combo === nextProps.quickPasteHint?.combo &&
         prevProps.compactMode === nextProps.compactMode &&
+        prevProps.windowPinned === nextProps.windowPinned &&
         prevProps.theme === nextProps.theme &&
         prevProps.language === nextProps.language &&
         prevProps.tagInput === nextProps.tagInput &&

@@ -127,21 +127,46 @@ pub fn listen_clipboard(callback: Arc<dyn Fn() + Send + Sync + 'static>) {
     {
         let notify = spawn_capture_worker(callback);
         std::thread::spawn(move || {
+            const ACTIVE_POLL: std::time::Duration = std::time::Duration::from_millis(80);
+            const IDLE_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+            const IDLE_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
+
             let (initial_count, initial_types_sig) =
                 crate::infrastructure::macos_api::clipboard::pasteboard_change_state();
             let mut poll_state = MacPasteboardPollState::new(initial_count, initial_types_sig);
+            let mut last_activity = std::time::Instant::now();
             loop {
-                std::thread::sleep(std::time::Duration::from_millis(80));
+                let now_before_sleep = std::time::Instant::now();
+                let watching = poll_state
+                    .watch_types_until
+                    .is_some_and(|until| now_before_sleep <= until);
+                let interval = if watching || last_activity.elapsed() < IDLE_AFTER {
+                    ACTIVE_POLL
+                } else {
+                    IDLE_POLL
+                };
+                std::thread::sleep(interval);
                 let now = std::time::Instant::now();
-                let current_count = crate::infrastructure::macos_api::clipboard::change_count();
-                if poll_state.should_inspect_types(current_count, now) {
+                if watching {
+                    // Already watching types: read (count, types_sig) in a single pass.
                     let (count, types_sig) =
                         crate::infrastructure::macos_api::clipboard::pasteboard_change_state();
                     if poll_state.observe(count, types_sig, now) {
+                        last_activity = now;
                         notify();
                     }
                 } else {
-                    poll_state.expire_watch(now);
+                    let current_count = crate::infrastructure::macos_api::clipboard::change_count();
+                    if poll_state.should_inspect_types(current_count, now) {
+                        last_activity = now;
+                        let (count, types_sig) =
+                            crate::infrastructure::macos_api::clipboard::pasteboard_change_state();
+                        if poll_state.observe(count, types_sig, now) {
+                            notify();
+                        }
+                    } else {
+                        poll_state.expire_watch(now);
+                    }
                 }
             }
         });

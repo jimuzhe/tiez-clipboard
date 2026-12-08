@@ -440,6 +440,58 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
         conn.execute("INSERT INTO schema_migrations (version) VALUES (20)", [])?;
     }
 
+    // Migration 21: drop obsolete `timestamp` indexes superseded by `sort_at`
+    // in Migration 14, drop `idx_entry_tags_entry` (redundant with the composite
+    // PRIMARY KEY), normalize unpinned `pinned_order = 0` so default list queries
+    // hit `idx_clipboard_history_sort_order` with zero temp B-tree, and add a
+    // NOCASE tag index for search.
+    if current_version < 21 {
+        conn.execute_batch(
+            "
+            DROP INDEX IF EXISTS idx_clipboard_history_pinned_order_time;
+            DROP INDEX IF EXISTS idx_clipboard_history_timestamp;
+            DROP INDEX IF EXISTS idx_clipboard_history_list_order;
+            DROP INDEX IF EXISTS idx_clipboard_history_type_list_order;
+            DROP INDEX IF EXISTS idx_entry_tags_entry;
+            ",
+        )?;
+        if has_column(conn, "clipboard_history", "sort_at")?
+            && has_column(conn, "clipboard_history", "is_pinned")?
+        {
+            conn.execute_batch(
+                "
+                CREATE INDEX IF NOT EXISTS idx_clipboard_history_unpinned_recent
+                    ON clipboard_history (sort_at DESC, id DESC) WHERE is_pinned = 0;
+                ",
+            )?;
+            if has_column(conn, "clipboard_history", "content_type")? {
+                conn.execute_batch(
+                    "
+                    CREATE INDEX IF NOT EXISTS idx_clipboard_history_type_unpinned_recent
+                        ON clipboard_history (content_type, sort_at DESC, id DESC) WHERE is_pinned = 0;
+                    ",
+                )?;
+            }
+        }
+        if has_column(conn, "clipboard_history", "pinned_order")?
+            && has_column(conn, "clipboard_history", "is_pinned")?
+        {
+            let _ = conn.execute(
+                "UPDATE clipboard_history SET pinned_order = 0 WHERE is_pinned = 0 AND pinned_order != 0",
+                [],
+            );
+        }
+        if has_column(conn, "entry_tags", "tag")? {
+            conn.execute_batch(
+                "
+                CREATE INDEX IF NOT EXISTS idx_entry_tags_tag_nocase
+                    ON entry_tags (tag COLLATE NOCASE, entry_id);
+                ",
+            )?;
+        }
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (21)", [])?;
+    }
+
     Ok(())
 }
 
@@ -508,7 +560,7 @@ mod tests {
                 row.get(0)
             })
             .expect("read schema version");
-        assert_eq!(version, 20);
+        assert_eq!(version, 21);
     }
 
     #[test]

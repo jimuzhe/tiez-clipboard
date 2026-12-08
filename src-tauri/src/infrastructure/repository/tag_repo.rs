@@ -191,9 +191,10 @@ impl TagRepository for SqliteTagRepository {
 
     fn rename(&self, old_name: &str, new_name: &str) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let transaction = conn.unchecked_transaction().map_err(|e| e.to_string())?;
 
         // Update saved_tags table: merge color info if exists
-        let old_color: Option<String> = conn
+        let old_color: Option<String> = transaction
             .query_row(
                 "SELECT color FROM saved_tags WHERE name = ?",
                 params![old_name],
@@ -201,13 +202,14 @@ impl TagRepository for SqliteTagRepository {
             )
             .ok();
 
-        conn.execute(
-            "INSERT OR IGNORE INTO saved_tags (name, color) VALUES (?1, ?2)",
-            params![new_name, old_color],
-        )
-        .map_err(|e| e.to_string())?;
+        transaction
+            .execute(
+                "INSERT OR IGNORE INTO saved_tags (name, color) VALUES (?1, ?2)",
+                params![new_name, old_color],
+            )
+            .map_err(|e| e.to_string())?;
 
-        let _ = conn.execute("DELETE FROM saved_tags WHERE name = ?", params![old_name]);
+        let _ = transaction.execute("DELETE FROM saved_tags WHERE name = ?", params![old_name]);
 
         // Entries with a sensitive tag are stored encrypted (see update_entry_tags).
         let sensitivity_changes = crate::database::has_sensitive_tag(&[old_name.to_string()])
@@ -216,35 +218,44 @@ impl TagRepository for SqliteTagRepository {
             crate::infrastructure::repository::clipboard_repo::SqliteClipboardRepository::new(self.conn.clone());
 
         // Update entry_tags and refresh JSON cache
-        let mut stmt = conn
-            .prepare("SELECT entry_id FROM entry_tags WHERE tag = ?")
-            .map_err(|e| e.to_string())?;
-        let ids: Vec<i64> = stmt
-            .query_map(params![old_name], |row| row.get(0))
-            .map_err(|e| e.to_string())?
-            .filter_map(Result::ok)
-            .collect();
+        let ids: Vec<i64> = {
+            let mut stmt = transaction
+                .prepare("SELECT entry_id FROM entry_tags WHERE tag = ?")
+                .map_err(|e| e.to_string())?;
+            let collected = stmt
+                .query_map(params![old_name], |row| row.get(0))
+                .map_err(|e| e.to_string())?
+                .filter_map(Result::ok)
+                .collect();
+            collected
+        };
 
         for id in ids {
-            conn.execute(
-                "INSERT OR IGNORE INTO entry_tags (entry_id, tag) VALUES (?1, ?2)",
-                params![id, new_name],
-            )
-            .map_err(|e| e.to_string())?;
-            conn.execute(
-                "DELETE FROM entry_tags WHERE entry_id = ? AND tag = ?",
-                params![id, old_name],
-            )
-            .map_err(|e| e.to_string())?;
-            Self::refresh_entry_tags_json(&conn, id)?;
+            transaction
+                .execute(
+                    "INSERT OR IGNORE INTO entry_tags (entry_id, tag) VALUES (?1, ?2)",
+                    params![id, new_name],
+                )
+                .map_err(|e| e.to_string())?;
+            transaction
+                .execute(
+                    "DELETE FROM entry_tags WHERE entry_id = ? AND tag = ?",
+                    params![id, old_name],
+                )
+                .map_err(|e| e.to_string())?;
+            Self::refresh_entry_tags_json(&transaction, id)?;
             if sensitivity_changes {
-                if crate::database::has_sensitive_tag(&Self::entry_tags_with_conn(&conn, id)?) {
-                    clipboard_repo.encrypt_entry_with_conn(&conn, id)?;
+                if crate::database::has_sensitive_tag(&Self::entry_tags_with_conn(
+                    &transaction,
+                    id,
+                )?) {
+                    clipboard_repo.encrypt_entry_with_conn(&transaction, id)?;
                 } else {
-                    clipboard_repo.decrypt_entry_with_conn(&conn, id)?;
+                    clipboard_repo.decrypt_entry_with_conn(&transaction, id)?;
                 }
             }
         }
+        transaction.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
 

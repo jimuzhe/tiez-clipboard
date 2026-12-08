@@ -571,11 +571,17 @@ fn is_cloud_clipboard_content_type(content_type: &str) -> bool {
 
 fn is_setting_sync_eligible(key: &str) -> bool {
     if crate::database::is_sensitive_key(key) { return false; }
-    // Sync state and connection settings are per device. A prefix rule, so new
-    // state keys can't leak out by being missing from the list below (the
-    // snapshot cursor map did: a peer applying it skipped snapshots it never
-    // pulled).
-    if key.starts_with("cloud_sync_") { return false; }
+    // Sync state, transport security, and per-device settings must never be
+    // overridden by another peer or an untrusted WebDAV server.
+    if key.starts_with("cloud_sync_")
+        || key.starts_with("mqtt_")
+        || key.starts_with("file_server_")
+        || key.starts_with("file_transfer_")
+        || key.starts_with("e2e_")
+        || key.starts_with("app.privacy_protection")
+    {
+        return false;
+    }
     !matches!(
         key,
         "app.anon_id"
@@ -585,32 +591,6 @@ fn is_setting_sync_eligible(key: &str) -> bool {
             | "app.window_width"
             | "app.window_height"
             | "app.tag_manager_size"
-            | "cloud_sync_enabled"
-            | "cloud_sync_auto"
-            | "cloud_sync_provider"
-            | "cloud_sync_server"
-            | "cloud_sync_api_key"
-            | "cloud_sync_interval_sec"
-            | "cloud_sync_snapshot_interval_min"
-            | "cloud_sync_cursor"
-            | "cloud_sync_webdav_url"
-            | "cloud_sync_webdav_username"
-            | "cloud_sync_webdav_password"
-            | "cloud_sync_webdav_base_path"
-            | "cloud_sync_content_prefs"
-            | "cloud_sync_webdav_local_seq"
-            | "cloud_sync_webdav_op_cursor_map"
-            | "cloud_sync_webdav_blob_cache"
-            | "cloud_sync_webdav_last_snapshot_push_at"
-            | "cloud_sync_webdav_last_snapshot_pull_at"
-            | "cloud_sync_webdav_last_head_rebuild_at"
-            | "cloud_sync_settings_applied_at"
-            // Bound to this machine: its own MQTT session, local paths/ports.
-            | "mqtt_client_id"
-            | "mqtt_last_retained_sha256"
-            | "file_server_enabled"
-            | "file_server_port"
-            | "file_transfer_path"
             | "app.last_edge_dock"
             // Startup differs per platform: on by default on Windows, off on macOS.
             | "app.silent_start"
@@ -2156,11 +2136,33 @@ fn cloud_sync_target_not_ready_message(cfg: &CloudSyncConfig) -> String {
     }
 }
 
+fn shared_http_client() -> &'static std::sync::RwLock<Option<Client>> {
+    static CLIENT: OnceLock<std::sync::RwLock<Option<Client>>> = OnceLock::new();
+    CLIENT.get_or_init(|| std::sync::RwLock::new(None))
+}
+
+pub fn reset_http_client_pool() {
+    if let Ok(mut guard) = shared_http_client().write() {
+        *guard = None;
+    }
+}
+
 fn build_http_client() -> AppResult<Client> {
-    Client::builder()
+    if let Ok(guard) = shared_http_client().read() {
+        if let Some(existing) = guard.as_ref() {
+            return Ok(existing.clone());
+        }
+    }
+    let client = Client::builder()
         .timeout(Duration::from_secs(WEBDAV_REQUEST_TIMEOUT_SECS))
+        .pool_idle_timeout(Duration::from_secs(90))
+        .tcp_keepalive(Duration::from_secs(30))
         .build()
-        .map_err(|e| AppError::Network(e.to_string()))
+        .map_err(|e| AppError::Network(e.to_string()))?;
+    if let Ok(mut guard) = shared_http_client().write() {
+        *guard = Some(client.clone());
+    }
+    Ok(client)
 }
 
 fn webdav_retry_delay(attempt: usize) -> Duration {
@@ -2743,10 +2745,24 @@ async fn download_webdav_blob(
             blob_file_path
         )));
     }
+    const MAX_WEBDAV_BLOB_DOWNLOAD_BYTES: u64 = 32 * 1024 * 1024;
+    if let Some(len) = resp.content_length() {
+        if len > MAX_WEBDAV_BLOB_DOWNLOAD_BYTES {
+            return Err(AppError::Validation(format!(
+                "remote blob exceeds size limit ({len} bytes)"
+            )));
+        }
+    }
     let bytes = resp
         .bytes()
         .await
         .map_err(|e| AppError::Network(e.to_string()))?;
+    if bytes.len() as u64 > MAX_WEBDAV_BLOB_DOWNLOAD_BYTES {
+        return Err(AppError::Validation(format!(
+            "remote blob exceeds size limit ({} bytes)",
+            bytes.len()
+        )));
+    }
     open_downloaded(cfg, E2eKind::Blob, &bytes).ok_or_else(|| {
         AppError::Validation(format!("blob not readable with this device's end-to-end key ({})", blob_file_path))
     })
@@ -3467,21 +3483,26 @@ async fn resolve_webdav_sync_head(
 
     match rebuild_webdav_sync_head(client, cfg, paths).await {
         Ok(mut rebuilt) => {
-            rebuilt.updated_at = now_ms();
-            if fetched.as_ref() != Some(&rebuilt) {
+            if let Some(existing) = fetched.clone() {
+                // Preserve any newer uncompacted op_seq entries already recorded on the server.
+                merge_webdav_sync_heads(&mut rebuilt, existing);
+            }
+            let devices_changed = fetched
+                .as_ref()
+                .map(|existing| &existing.devices)
+                != Some(&rebuilt.devices);
+            if devices_changed {
+                rebuilt.updated_at = now_ms();
                 upload_webdav_sync_head(client, cfg, &paths.head_path, &rebuilt).await?;
+            } else if let Some(existing) = fetched {
+                rebuilt.updated_at = existing.updated_at;
             }
             touch_webdav_head_rebuild_at(app, now)?;
             Ok(rebuilt)
         }
         Err(err) => {
-            if let Some(mut existing) = fetched {
-                if let Ok(fresh) = rebuild_webdav_sync_head(client, cfg, paths).await {
-                    merge_webdav_sync_heads(&mut existing, fresh);
-                    Ok(existing)
-                } else {
-                    Ok(existing)
-                }
+            if let Some(existing) = fetched {
+                Ok(existing)
             } else {
                 Err(err)
             }
@@ -3594,6 +3615,7 @@ async fn pull_remote_device_snapshots(
         })
         .collect();
 
+    let mut prefetched_snapshots: HashMap<String, WebDavDeviceSnapshot> = HashMap::new();
     for device_id in list_webdav_snapshot_ids(client, cfg, devices_path).await? {
         if crate::app::system::same_anon_id(&device_id, &cfg.device_id)
             || !seen_devices.insert(device_id.clone())
@@ -3602,7 +3624,8 @@ async fn pull_remote_device_snapshots(
         }
         match fetch_webdav_snapshot(client, cfg, devices_path, &device_id).await {
             Ok(Some(snapshot)) if snapshot.updated_at > 0 => {
-                candidates.push((device_id, snapshot.updated_at));
+                candidates.push((device_id.clone(), snapshot.updated_at));
+                prefetched_snapshots.insert(device_id, snapshot);
             }
             Ok(_) => {}
             Err(err) => skip_unreadable_snapshot(&device_id, &err),
@@ -3614,17 +3637,25 @@ async fn pull_remote_device_snapshots(
     let mut applied_snapshot_ops: Vec<(String, i64)> = Vec::new();
     let mut snapshot_digests = load_webdav_snapshot_digests(app);
 
-    for (device_id, _) in candidates.into_iter().take(MAX_REMOTE_SNAPSHOTS) {
+    for (device_id, candidate_updated_at) in candidates.into_iter().take(MAX_REMOTE_SNAPSHOTS) {
         if cloud_sync_cancel_requested() {
             break;
         }
         let last_pulled = snapshot_cursor.get(&device_id).copied().unwrap_or(0);
-        let mut snapshot = match fetch_webdav_snapshot(client, cfg, devices_path, &device_id).await {
-            Ok(Some(snapshot)) => snapshot,
-            Ok(None) => continue,
-            Err(err) => {
-                skip_unreadable_snapshot(&device_id, &err);
-                continue;
+        // Skip unchanged peer snapshots before issuing an HTTP GET + E2E decrypt.
+        if candidate_updated_at <= last_pulled {
+            continue;
+        }
+        let mut snapshot = if let Some(cached) = prefetched_snapshots.remove(&device_id) {
+            cached
+        } else {
+            match fetch_webdav_snapshot(client, cfg, devices_path, &device_id).await {
+                Ok(Some(snapshot)) => snapshot,
+                Ok(None) => continue,
+                Err(err) => {
+                    skip_unreadable_snapshot(&device_id, &err);
+                    continue;
+                }
             }
         };
         if snapshot.updated_at <= last_pulled {
@@ -4684,7 +4715,17 @@ mod tests {
     }
     #[test]
     fn sensitive_settings_and_tags_stay_local() {
-        for key in ["mqtt_password", "mqtt_username", "ai_profiles", "cloud_sync_api_key", "cloud_sync_webdav_password"] {
+        for key in [
+            "mqtt_password",
+            "mqtt_username",
+            "mqtt_tls_insecure",
+            "mqtt_server",
+            "mqtt_topic",
+            "app.privacy_protection",
+            "ai_profiles",
+            "cloud_sync_api_key",
+            "cloud_sync_webdav_password",
+        ] {
             assert!(!super::is_setting_sync_eligible(key));
         }
         for tag in ["sensitive", "密码", "password", "PASSWORD"] {

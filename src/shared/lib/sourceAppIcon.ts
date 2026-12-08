@@ -1,7 +1,18 @@
 import { invoke } from "@tauri-apps/api/core";
 
+const MAX_SOURCE_APP_ICON_CACHE = 256;
 const sourceAppIconCache = new Map<string, string | null>();
 const sourceAppIconRequests = new Map<string, Promise<string | null>>();
+
+const setBoundedSourceAppIcon = (key: string, value: string | null) => {
+  if (sourceAppIconCache.has(key)) {
+    sourceAppIconCache.delete(key);
+  } else if (sourceAppIconCache.size >= MAX_SOURCE_APP_ICON_CACHE) {
+    const oldest = sourceAppIconCache.keys().next().value;
+    if (oldest !== undefined) sourceAppIconCache.delete(oldest);
+  }
+  sourceAppIconCache.set(key, value);
+};
 
 const normalizeSourceAppPath = (sourceAppPath?: string | null) => {
   const value = sourceAppPath?.trim();
@@ -22,6 +33,7 @@ export const getSourceAppIcon = async (sourceAppPath?: string | null): Promise<s
 
   const cached = sourceAppIconCache.get(cacheKey);
   if (cached !== undefined) {
+    setBoundedSourceAppIcon(cacheKey, cached);
     return cached;
   }
 
@@ -33,7 +45,7 @@ export const getSourceAppIcon = async (sourceAppPath?: string | null): Promise<s
   const request = invoke<string | null>("get_executable_icon", { executablePath: rawPath })
     .then((icon) => {
       const normalizedIcon = typeof icon === "string" && icon.trim() ? icon : null;
-      sourceAppIconCache.set(cacheKey, normalizedIcon);
+      setBoundedSourceAppIcon(cacheKey, normalizedIcon);
       return normalizedIcon;
     })
     .catch((error) => {

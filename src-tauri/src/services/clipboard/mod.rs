@@ -727,7 +727,7 @@ pub fn start_clipboard_monitor(app_handle: AppHandle) {
                     .as_secs();
 
                 if (last_app_hash != 0 && current_hash == last_app_hash)
-                    && (now_secs - last_app_time) < 10
+                    && now_secs.saturating_sub(last_app_time) < 10
                 {
                     return;
                 }
@@ -1111,7 +1111,7 @@ pub fn start_clipboard_monitor(app_handle: AppHandle) {
                     if (last_app_hash != 0
                         && (current_hash == last_app_hash
                             || current_hash == crate::LAST_APP_SET_HASH_ALT.load(Ordering::SeqCst)))
-                        && (now_secs - last_app_time) < 10
+                        && now_secs.saturating_sub(last_app_time) < 10
                     {
                         return;
                     }
@@ -1119,6 +1119,16 @@ pub fn start_clipboard_monitor(app_handle: AppHandle) {
                     if rich_text_enabled {
                         if let Some(mut html) = payload.html {
                             if !html.trim().is_empty() {
+                                // When a browser's delayed image write hasn't landed yet,
+                                // skip persisting a broken empty-text `<img src="blob:...">`
+                                // stub; the real image will arrive on the follow-up pass.
+                                if !has_clipboard_image
+                                    && text.trim().is_empty()
+                                    && utils::html_is_image_only(&html)
+                                    && html.to_ascii_lowercase().contains("blob:")
+                                {
+                                    return;
+                                }
                                 if has_clipboard_image {
                                     if utils::should_attach_rich_image_fallback_on_capture(
                                         &active_app.app_name,
@@ -1183,7 +1193,7 @@ pub fn start_clipboard_monitor(app_handle: AppHandle) {
                     if (last_app_hash != 0
                         && (current_hash == last_app_hash
                             || current_hash == crate::LAST_APP_SET_HASH_ALT.load(Ordering::SeqCst)))
-                        && (now_secs - last_app_time) < 10
+                        && now_secs.saturating_sub(last_app_time) < 10
                     {
                         return;
                     }

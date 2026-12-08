@@ -157,6 +157,8 @@ const repairSnapshotTextColors = (
 
 const normalizeRichHtml = (html: string, colors?: { background: string; text: string }): {
   bodyHtml: string;
+  bodyFragment: DocumentFragment;
+  sourceStyles: string[];
   estimatedHeight: number;
   hasSourceStyles: boolean;
   imageStats: {
@@ -178,20 +180,60 @@ const normalizeRichHtml = (html: string, colors?: { background: string; text: st
     processed = `<table>${processed}</table>`;
   }
 
+const SNAPSHOT_FORBIDDEN_SELECTOR =
+  "script, iframe, frame, frameset, object, embed, applet, form, input, button, textarea, select, option, base, template, svg, math, noscript, noembed, noframes, xmp, title, plaintext, meta, link, xml";
+
+const SNAPSHOT_LINK_ATTRS = new Set(["href", "xlink:href", "action", "formaction"]);
+const SNAPSHOT_SAFE_LINK_SCHEMES = new Set(["http", "https", "mailto", "tel"]);
+const SNAPSHOT_RESOURCE_ATTRS = new Set(["src", "poster", "background", "data"]);
+const SNAPSHOT_UNSAFE_RESOURCE_SCHEMES = new Set(["javascript", "vbscript"]);
+
+const getSnapshotUrlScheme = (value: string): string | null => {
+  const compact = value.replace(/[\u0000- \u007f-\u009f]/g, "").toLowerCase();
+  return /^([a-z][a-z0-9+.-]*):/.exec(compact)?.[1] ?? null;
+};
+
+const isUnsafeSnapshotUrlAttr = (name: string, value: string): boolean => {
+  const scheme = getSnapshotUrlScheme(value);
+  if (!scheme) return false;
+  if (SNAPSHOT_LINK_ATTRS.has(name)) return !SNAPSHOT_SAFE_LINK_SCHEMES.has(scheme);
+  if (SNAPSHOT_RESOURCE_ATTRS.has(name)) return SNAPSHOT_UNSAFE_RESOURCE_SCHEMES.has(scheme);
+  return false;
+};
+
+const sanitizeSnapshotCssText = (cssText: string): string => {
+  return cssText
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/<!--|-->/g, "")
+    .replace(/@import\s+[^;]+;?/gi, "")
+    .replace(/expression\s*\([^)]*\)/gi, "")
+    .replace(/(^|[;{])\s*(?:position|z-index|inset|top|right|bottom|left)\s*:\s*[^;}]+;?/gi, "$1")
+    .replace(
+      /url\s*\(\s*(['"]?)(.*?)\1\s*\)/gi,
+      (full, _quote: string, rawUrl: string) => {
+        const url = rawUrl.trim();
+        return /^(?:data:image\/|https?:\/\/asset\.localhost\/|asset:)/i.test(url)
+          ? full
+          : "none";
+      }
+    )
+    .replace(/</g, "\\3c ")
+    .replace(/;\s*;/g, ";")
+    .replace(/^;+|;+$/g, "")
+    .trim();
+};
+
   const doc = parser.parseFromString(processed, "text/html");
-  doc.querySelectorAll("script").forEach((el) => el.remove());
+  doc.querySelectorAll(SNAPSHOT_FORBIDDEN_SELECTOR).forEach((el) => el.remove());
+  const sourceStyles: string[] = [];
   doc.querySelectorAll("style").forEach((style) => {
-    if (isOfficeStyleDefinitionText(style.textContent || "")) {
-      style.remove();
+    const rawCss = style.textContent || "";
+    style.remove();
+    if (!rawCss.trim() || isOfficeStyleDefinitionText(rawCss)) {
       return;
     }
-    // Office wraps its rules in <!-- -->. The snapshot is parsed as XML, where
-    // that turned the whole sheet into a comment.
-    style.textContent = (style.textContent || "").replace(/<!--|-->/g, "");
-  });
-  doc.querySelectorAll("meta, link, xml").forEach((el) => el.remove());
-  doc.head.querySelectorAll("style").forEach((style) => {
-    doc.body.prepend(style);
+    const cleaned = sanitizeSnapshotCssText(rawCss);
+    if (cleaned) sourceStyles.push(cleaned);
   });
 
   if (doc.body.querySelector("table")) {
@@ -236,12 +278,14 @@ const normalizeRichHtml = (html: string, colors?: { background: string; text: st
   doc.querySelectorAll("*").forEach((el) => {
     [...el.attributes].forEach((attr) => {
       const name = attr.name.toLowerCase();
-      const value = attr.value.toLowerCase();
-      if (name.startsWith("on")) {
+      if (name.startsWith("on") || isUnsafeSnapshotUrlAttr(name, attr.value)) {
         el.removeAttribute(attr.name);
+        return;
       }
-      if ((name === "href" || name === "src") && value.startsWith("javascript:")) {
-        el.removeAttribute(attr.name);
+      if (name === "style") {
+        const cleaned = sanitizeSnapshotCssText(attr.value);
+        if (cleaned) el.setAttribute("style", cleaned);
+        else el.removeAttribute("style");
       }
     });
 
@@ -274,11 +318,16 @@ const normalizeRichHtml = (html: string, colors?: { background: string; text: st
   });
 
   // Same test as HtmlContent: styled tables keep their own look.
-  const hasSourceStyles = !!doc.body.querySelector("style, tr[style], th[style], td[style], [bgcolor]");
+  const hasSourceStyles =
+    sourceStyles.length > 0 || !!doc.body.querySelector("tr[style], th[style], td[style], [bgcolor]");
   if (colors) repairSnapshotTextColors(doc.body, colors, hasSourceStyles);
 
   const bodyHtml = (doc.body.innerHTML || "").trim();
   if (!bodyHtml) return null;
+  const bodyFragment = document.createDocumentFragment();
+  for (const child of Array.from(doc.body.childNodes)) {
+    bodyFragment.appendChild(document.importNode(child, true));
+  }
 
   const rowCount = doc.querySelectorAll("tr").length;
   const text = doc.body.textContent || "";
@@ -314,7 +363,15 @@ const normalizeRichHtml = (html: string, colors?: { background: string; text: st
         ? Math.max(120, Math.min(2200, roughTextLines * 20 + 72))
         : Math.max(52, Math.min(1800, roughTextLines * 20 + 20));
 
-  return { bodyHtml, estimatedHeight, imageStats, hasSourceStyles };
+  return { bodyHtml, bodyFragment, sourceStyles, estimatedHeight, imageStats, hasSourceStyles };
+};
+
+let entityDecodeProbe: HTMLTextAreaElement | null = null;
+const getEntityDecodeProbe = (): HTMLTextAreaElement => {
+  if (!entityDecodeProbe) {
+    entityDecodeProbe = document.createElement("textarea");
+  }
+  return entityDecodeProbe;
 };
 
 const toXmlSafeNamedEntities = (html: string): string => {
@@ -326,7 +383,7 @@ const toXmlSafeNamedEntities = (html: string): string => {
       return full;
     }
 
-    const probe = document.createElement("textarea");
+    const probe = getEntityDecodeProbe();
     probe.innerHTML = full;
     const decoded = probe.value;
     if (!decoded || decoded === full) {
@@ -350,27 +407,11 @@ const toXhtmlCompatibleFragment = (html: string): string => {
   });
 };
 
-const isValidXmlCodePoint = (codePoint: number): boolean => {
-  return (
-    codePoint === 0x9 ||
-    codePoint === 0xa ||
-    codePoint === 0xd ||
-    (codePoint >= 0x20 && codePoint <= 0xd7ff) ||
-    (codePoint >= 0xe000 && codePoint <= 0xfffd) ||
-    (codePoint >= 0x10000 && codePoint <= 0x10ffff)
-  );
-};
-
 const stripInvalidXmlChars = (input: string): string => {
-  let out = "";
-  for (const ch of input) {
-    const cp = ch.codePointAt(0);
-    if (cp === undefined) continue;
-    if (isValidXmlCodePoint(cp)) {
-      out += ch;
-    }
-  }
-  return out;
+  // Fast path: drop C0 controls (except HT/LF/CR), U+FFFE/U+FFFF, and lone surrogates.
+  return input
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, "")
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
 };
 
 const toBase64Utf8 = (input: string): string => {
@@ -459,17 +500,37 @@ export const getRichTextSnapshotDataUrl = (
  * Lays the snapshot's markup out off screen, in a shadow root so its sheet
  * stays contained, and returns its height; null where there is no layout.
  */
-const measureSnapshotHeight = (markup: string, width: number): number | null => {
+const measureSnapshotHeight = (
+  bodyFragment: DocumentFragment,
+  sourceStyles: string[],
+  snapshotSheetCss: string,
+  hasSourceStyles: boolean,
+  snapshotStyle: string,
+  width: number
+): number | null => {
   if (typeof document === "undefined" || !document.body) return null;
   const host = document.createElement("div");
   host.setAttribute("aria-hidden", "true");
   host.style.cssText = `position:fixed;left:-100000px;top:0;width:${width}px;visibility:hidden;pointer-events:none;contain:layout style`;
   try {
     const shadow = host.attachShadow({ mode: "open" });
-    shadow.innerHTML = markup;
+    const root = document.createElement("div");
+    root.className = hasSourceStyles
+      ? "tiez-rich-snapshot-root has-source-styles"
+      : "tiez-rich-snapshot-root";
+    root.setAttribute("style", `${snapshotStyle};height:auto`);
+    for (const css of sourceStyles) {
+      const styleEl = document.createElement("style");
+      styleEl.textContent = css;
+      root.appendChild(styleEl);
+    }
+    root.appendChild(bodyFragment);
+    const sheetEl = document.createElement("style");
+    sheetEl.textContent = snapshotSheetCss;
+    root.appendChild(sheetEl);
+    shadow.appendChild(root);
     document.body.appendChild(host);
-    const root = shadow.firstElementChild as HTMLElement | null;
-    const height = root ? Math.ceil(root.getBoundingClientRect().height) : 0;
+    const height = Math.ceil(root.getBoundingClientRect().height);
     // A little slack for font differences between the page and the image.
     return height > 0 ? height + 4 : null;
   } catch {
@@ -555,7 +616,7 @@ const buildRichTextSnapshotDataUrl = (
     const xhtmlBodyHtml = toXhtmlCompatibleFragment(normalized.bodyHtml);
     const xmlSafeBodyHtml = toXmlSafeNamedEntities(xhtmlBodyHtml);
 
-    const snapshotSheet = `<style>
+    const snapshotSheetCss = `
       * {
         box-sizing: border-box;
         font-size: inherit !important;
@@ -690,14 +751,23 @@ const buildRichTextSnapshotDataUrl = (
         text-underline-offset: 0.14em;
         text-decoration-skip-ink: auto;
       }
-    </style>`;
+    `;
+    const escapeXmlStyle = (css: string) => css.replace(/&/g, "&amp;").replace(/</g, "\\3c ");
+    const snapshotSheet = `<style>${escapeXmlStyle(snapshotSheetCss)}</style>`;
+    const sourceStyleTags = normalized.sourceStyles
+      .map((css) => `<style>${escapeXmlStyle(css)}</style>`)
+      .join("");
 
     // Measured, not guessed: the line estimate assumed ~80 characters a line,
     // so Chinese text (about 20 a line at card width) lost everything after
     // its first lines. Images may still be loading, so keep the estimate as
     // a floor when there are any.
     const measuredHeight = measureSnapshotHeight(
-      `<div class="${normalized.hasSourceStyles ? "tiez-rich-snapshot-root has-source-styles" : "tiez-rich-snapshot-root"}" style="${snapshotStyle};height:auto">${normalized.bodyHtml}${snapshotSheet}</div>`,
+      normalized.bodyFragment,
+      normalized.sourceStyles,
+      snapshotSheetCss,
+      normalized.hasSourceStyles,
+      snapshotStyle,
       width
     );
     const contentHeight = measuredHeight == null
@@ -713,6 +783,7 @@ const buildRichTextSnapshotDataUrl = (
       `<div xmlns="http://www.w3.org/1999/xhtml" class="tiez-rich-snapshot-root${normalized.hasSourceStyles ? " has-source-styles" : ""}" style="`,
       snapshotStyle,
       '">',
+      sourceStyleTags,
       xmlSafeBodyHtml,
       snapshotSheet,
       "</div>",

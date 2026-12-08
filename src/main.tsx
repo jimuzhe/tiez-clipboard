@@ -5,7 +5,6 @@ import "./styles/components/index.css";
 import "./styles/themes/load";
 import "./styles/platform-windows.css";
 import "./styles/platform-macos.css";
-import "./styles/components/pin-sticker.css";
 import { installBrowserAcceleratorBlocker } from "./shared/lib/blockBrowserAccelerators";
 import ErrorBoundary from "./shared/components/ErrorBoundary";
 import { invoke } from "@tauri-apps/api/core";

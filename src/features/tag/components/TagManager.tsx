@@ -363,10 +363,12 @@ export default function TagManager({ t, theme, privacyProtection, primaryPasteKe
     const canCreateTag = normalizedTagSearch.length > 0
         && !tags.some(tag => tag.name.toLowerCase() === normalizedTagSearch);
 
-    const sortedItems = [...tagItems].sort((a, b) => {
-        if (sortBy === 'count') return (b.use_count || 0) - (a.use_count || 0);
-        return (b.sort_at || b.timestamp) - (a.sort_at || a.timestamp);
-    });
+    const sortedItems = useMemo(() => {
+        return [...tagItems].sort((a, b) => {
+            if (sortBy === 'count') return (b.use_count || 0) - (a.use_count || 0);
+            return (b.sort_at || b.timestamp) - (a.sort_at || a.timestamp);
+        });
+    }, [tagItems, sortBy]);
 
     const formatItemDate = (timestamp: number) => {
         const date = new Date(timestamp);
@@ -964,21 +966,31 @@ export default function TagManager({ t, theme, privacyProtection, primaryPasteKe
                         className="modal-button danger"
                         onClick={async () => {
                             if (itemDeleteConfirmation.id === -1) {
+                                isDeletingRef.current = true;
                                 try {
                                     for (const id of visibleSelection(tagItems, selectedItemIds)) {
                                         await invoke("delete_clipboard_entry", { id });
                                     }
                                     setIsManageMode(false);
                                     setSelectedItemIds(new Set());
+                                    await fetchTags();
                                     if (selectedTag) await loadTagItems(selectedTag);
                                     emit("clipboard-changed");
                                 } catch (err) {
                                     console.error(err);
+                                } finally {
+                                    isDeletingRef.current = false;
                                 }
                             } else if (itemDeleteConfirmation.id) {
-                                await invoke("delete_clipboard_entry", { id: itemDeleteConfirmation.id });
-                                loadTagItems(selectedTag!);
-                                emit("clipboard-changed");
+                                isDeletingRef.current = true;
+                                try {
+                                    await invoke("delete_clipboard_entry", { id: itemDeleteConfirmation.id });
+                                    await fetchTags();
+                                    if (selectedTag) await loadTagItems(selectedTag);
+                                    emit("clipboard-changed");
+                                } finally {
+                                    isDeletingRef.current = false;
+                                }
                             }
                             setItemDeleteConfirmation({ show: false, id: null });
                         }}

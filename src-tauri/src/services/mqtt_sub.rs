@@ -549,13 +549,20 @@ pub fn start_mqtt_client(app: AppHandle) {
                         break;
                     }
 
-                    let poll_result = tokio::select! {
+                    // Drive `eventloop.poll()` without an artificial 5s timeout:
+                    // `rumqttc::EventLoop::poll` is not cancel-safe, and cancelling
+                    // it every 5s caused spurious disconnects and 17k/day SQLite polls.
+                    let event_result = tokio::select! {
                         biased;
-                        _ = restart_signal().notified() => break,
-                        result = tokio::time::timeout(Duration::from_secs(5), eventloop.poll()) => result,
+                        _ = restart_signal().notified() => {
+                            MQTT_CONNECTED.store(false, Ordering::Relaxed);
+                            let _ = app.emit("mqtt-status", "disconnected");
+                            let _ = client.try_disconnect();
+                            break;
+                        }
+                        result = eventloop.poll() => result,
                     };
-                    match poll_result {
-                        Ok(event_result) => match event_result {
+                    match event_result {
                             Ok(Event::Incoming(notification)) => match notification {
                                 Incoming::Publish(publish) => {
                                     match sync_notifications::route_publish(&publish.topic, &notice_topic) {
@@ -645,30 +652,21 @@ pub fn start_mqtt_client(app: AppHandle) {
                                 wait_or_restart(delay, generation).await;
                                 break;
                             }
-                        },
-                        Err(_) => {
-                            // Timeout: check stop/restart flag and whether still enabled
-                            if !MQTT_RUNNING.load(Ordering::Relaxed) {
-                                info!(">>> [MQTT] Stop/restart requested during idle poll.");
-                                MQTT_CONNECTED.store(false, Ordering::Relaxed);
-                                let _ = app.emit("mqtt-status", "disconnected");
-                                let _ = client.try_disconnect();
-                                break;
-                            }
-                            if get_mqtt_config(&app).is_none() {
-                                info!(">>> [MQTT] Disabled. Stopping task.");
-                                MQTT_RUNNING.store(false, Ordering::Relaxed);
-                                MQTT_CONNECTED.store(false, Ordering::Relaxed);
-                                let _ = app.emit("mqtt-status", "disconnected");
-                                return;
-                            }
-                        }
                     }
                 }
-            } else if MQTT_RUNNING.load(Ordering::Relaxed) {
-                info!(">>> [MQTT] Configuration invalid or disabled.");
-                MQTT_RUNNING.store(false, Ordering::Relaxed);
-                let _ = app.emit("mqtt-status", "disconnected");
+            } else {
+                if MQTT_RUNNING.load(Ordering::Relaxed) {
+                    info!(">>> [MQTT] Configuration invalid or disabled.");
+                    MQTT_RUNNING.store(false, Ordering::Relaxed);
+                    let _ = app.emit("mqtt-status", "disconnected");
+                }
+                // Wait with zero timer wakeups until settings change or restart_mqtt_client fires.
+                let mut wait_gen = MQTT_GENERATION.load(Ordering::Relaxed);
+                while wait_gen == generation {
+                    restart_signal().notified().await;
+                    wait_gen = MQTT_GENERATION.load(Ordering::Relaxed);
+                }
+                continue;
             }
 
             // Reconnect promptly after an explicit stop/restart signal.
@@ -872,9 +870,10 @@ fn notify_incoming_message(app: &AppHandle, content: &str) {
 /// Incoming texts go through one worker so they reach the clipboard in the
 /// order they arrived (a blocking task each could finish out of order).
 fn apply_incoming_text(app: &AppHandle, text: String) {
-    static WORKER: OnceLock<Mutex<std::sync::mpsc::Sender<(AppHandle, String)>>> = OnceLock::new();
+    static WORKER: OnceLock<Mutex<std::sync::mpsc::SyncSender<(AppHandle, String)>>> =
+        OnceLock::new();
     let sender = WORKER.get_or_init(|| {
-        let (tx, rx) = std::sync::mpsc::channel::<(AppHandle, String)>();
+        let (tx, rx) = std::sync::mpsc::sync_channel::<(AppHandle, String)>(64);
         std::thread::spawn(move || {
             for (app, text) in rx {
                 write_incoming_text(&app, text);
@@ -885,7 +884,7 @@ fn apply_incoming_text(app: &AppHandle, text: String) {
     let _ = sender
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .send((app.clone(), text));
+        .try_send((app.clone(), text));
 }
 
 fn write_incoming_text(app: &AppHandle, text: String) {

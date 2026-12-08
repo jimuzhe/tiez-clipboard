@@ -46,7 +46,7 @@
       "dangerousDisableAssetCspModification": [
         "style-src"
       ],
-      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost https://asset.localhost data: blob: http: https:; media-src 'self' asset: http://asset.localhost https://asset.localhost data: blob: http://127.0.0.1:*; video-src 'self' asset: http://asset.localhost https://asset.localhost data: blob: http://127.0.0.1:*; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' ws: http: https:;",
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost https://asset.localhost data: blob: http: https:; media-src 'self' asset: http://asset.localhost https://asset.localhost data: blob: http://127.0.0.1:*; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' ws: http: https:; object-src 'none'; base-uri 'none';",
       "assetProtocol": {
         "enable": true,
         "scope": [
@@ -93,27 +93,6 @@
             "dialog:allow-open",
             "dialog:allow-save",
             "dialog:default",
-            "fs:default",
-            {
-              "identifier": "fs:allow-read",
-              "allow": [
-                {
-                  "path": "**"
-                },
-                {
-                  "path": "$HOME/**"
-                },
-                {
-                  "path": "$APPDATA/**"
-                },
-                {
-                  "path": "$APPLOCALDATA/**"
-                },
-                {
-                  "path": "$PROFILE/**"
-                }
-              ]
-            },
             {
               "identifier": "core:path:default",
               "allow": [
@@ -136,16 +115,10 @@
               "identifier": "opener:allow-open-url",
               "allow": [
                 {
-                  "url": "http://localhost:3000/**"
-                },
-                {
-                  "url": "http://127.0.0.1:3000/**"
-                },
-                {
                   "url": "https://tiez.name666.top/**"
                 },
                 {
-                  "url": "https://github.com/jimuzhe/tie-z/**"
+                  "url": "https://github.com/jimuzhe/tiez-clipboard/**"
                 }
               ]
             },

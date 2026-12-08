@@ -245,7 +245,7 @@ fn apply_composition_acrylic(
 ) -> Result<(), String> {
     use std::ffi::c_void;
     use windows::core::{s, w};
-    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 
     #[repr(C)]
     struct AccentPolicy {
@@ -267,7 +267,7 @@ fn apply_composition_acrylic(
 
     let hwnd = window.hwnd().map_err(|error| error.to_string())?;
     unsafe {
-        let user32 = LoadLibraryW(w!("user32.dll")).map_err(|error| error.to_string())?;
+        let user32 = GetModuleHandleW(w!("user32.dll")).map_err(|error| error.to_string())?;
         let proc = GetProcAddress(user32, s!("SetWindowCompositionAttribute"))
             .ok_or_else(|| "SetWindowCompositionAttribute unavailable".to_string())?;
         let set_attribute = std::mem::transmute::<
@@ -1033,7 +1033,14 @@ pub fn activate_app_focus(app_handle: AppHandle) -> Result<(), String> {
 /// sensitive entries again, so the next opening never starts with a secret
 /// on screen.
 pub fn notify_main_window_hidden(app: &AppHandle) {
+    if let Some(compact_preview) = app.get_webview_window("compact-preview") {
+        let _ = compact_preview.hide();
+    }
+    NAVIGATION_ENABLED.store(false, Ordering::SeqCst);
+    NAVIGATION_MODE_ACTIVE.store(false, Ordering::SeqCst);
+    crate::global_state::SEARCH_TOP_HIT_ACTIVE.store(false, Ordering::SeqCst);
     let _ = app.emit("clipboard-hidden", ());
+    crate::app::light_mode::on_window_hidden();
 }
 
 fn hide_window(app_handle: AppHandle, restore_focus: bool) -> Result<(), String> {

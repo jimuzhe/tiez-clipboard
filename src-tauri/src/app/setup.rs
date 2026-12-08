@@ -101,16 +101,25 @@ pub fn init(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         e
     })?;
 
+    let conn_arc = std::sync::Arc::new(std::sync::Mutex::new(conn));
+
+    // Defer legacy ciphertext migration off the main RunLoop so macOS Keychain
+    // prompts cannot deadlock `setup::init`, and skip it once completed.
     #[cfg(not(feature = "portable"))]
     {
-        match crate::infrastructure::encryption::migrate_legacy_ciphertexts(&conn) {
-            Ok(n) if n > 0 => info!(">>> [STARTUP] Migrated {} legacy cipher fields", n),
-            Ok(_) => {}
-            Err(e) => eprintln!(">>> [STARTUP] Legacy encryption migration warning: {}", e),
-        }
+        let conn_for_migration = conn_arc.clone();
+        std::thread::spawn(move || {
+            let guard = conn_for_migration
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            match crate::infrastructure::encryption::migrate_legacy_ciphertexts_once(&guard) {
+                Ok(n) if n > 0 => info!(">>> [STARTUP] Migrated {} legacy cipher fields", n),
+                Ok(_) => {}
+                Err(e) => eprintln!(">>> [STARTUP] Legacy encryption migration warning: {}", e),
+            }
+        });
     }
 
-    let conn_arc = std::sync::Arc::new(std::sync::Mutex::new(conn));
     let settings_repo = SqliteSettingsRepository::new(conn_arc.clone());
 
     // 4. Initial Settings & Reset Safety
@@ -2084,7 +2093,7 @@ fn init_win32_hooks(app: &App) {
             HOOK_MOUSE_HANDLE.store(h_mouse_hook.0 as _, Ordering::SeqCst);
 
             let mut msg = MSG::default();
-            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
