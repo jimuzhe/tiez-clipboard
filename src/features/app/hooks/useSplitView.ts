@@ -25,12 +25,25 @@ interface UseSplitViewOptions {
 export const useSplitView = ({ enabled, listVisible, items, selectedItemId, isKeyboardMode, lockedId, onPointerSelect }: UseSplitViewOptions) => {
   const isWide = useWideWindow();
   const [focusedId, setFocusedId] = useState<number | null>(null);
+  const [syncedKeyboardTarget, setSyncedKeyboardTarget] = useState<number | null>(null);
   const dwellRef = useRef<{ id: number | null; timer: number }>({ id: null, timer: 0 });
   const aimRef = useRef(createPointerAim());
   // A pointer resting on the list doesn't take the selection back while the
   // arrow keys drive it.
   const notePointer = useKeyboardOwnsList(isKeyboardMode, selectedItemId);
   const latestRef = useRef({ items, onPointerSelect, current: null as number | null });
+
+  // Keep focusedId synced with keyboard selection synchronously during render
+  // so hovering/arrow-navigating never needs a post-commit effect re-render,
+  // and clicking inside the detail pane (which turns isKeyboardMode off on
+  // mousedown before click fires) keeps the pane on the active entry.
+  const keyboardTarget = isKeyboardMode ? selectedItemId : null;
+  if (keyboardTarget !== syncedKeyboardTarget) {
+    setSyncedKeyboardTarget(keyboardTarget);
+    if (keyboardTarget != null && focusedId !== keyboardTarget) {
+      setFocusedId(keyboardTarget);
+    }
+  }
 
   useEffect(() => {
     const dwell = dwellRef.current;
@@ -56,9 +69,7 @@ export const useSplitView = ({ enabled, listVisible, items, selectedItemId, isKe
     document.documentElement.classList.toggle("split-view-active", active);
   }, [active]);
 
-  // Cancel any pending hover dwell when keyboard navigation takes over;
-  // detailItem derives the keyboard selection synchronously below so hovering
-  // never triggers a second full-App re-render via setFocusedId.
+  // Cancel any pending hover dwell when keyboard navigation takes over.
   useEffect(() => {
     if (!isKeyboardMode || selectedItemId == null) return;
     const dwell = dwellRef.current;
@@ -90,8 +101,11 @@ export const useSplitView = ({ enabled, listVisible, items, selectedItemId, isKe
       dwell.id = null;
       const { items: rows, onPointerSelect: select } = latestRef.current;
       const index = rows.findIndex((item) => item.id === id);
-      if (select && index >= 0) select(index, id);
-      else setFocusedId(id);
+      setFocusedId(id);
+      if (select && index >= 0) {
+        setSyncedKeyboardTarget(id);
+        select(index, id);
+      }
     };
     if (!active || !towardPane) {
       pick();
@@ -110,9 +124,9 @@ export const useSplitView = ({ enabled, listVisible, items, selectedItemId, isKe
 
   const detailItem = useMemo(() => {
     if (!active || items.length === 0) return null;
-    const targetId = lockedId ?? (isKeyboardMode && selectedItemId != null ? selectedItemId : focusedId);
+    const targetId = lockedId ?? focusedId;
     return items.find((item) => item.id === targetId) ?? items[0];
-  }, [active, items, focusedId, lockedId, isKeyboardMode, selectedItemId]);
+  }, [active, items, focusedId, lockedId]);
 
   return {
     splitActive: active,
