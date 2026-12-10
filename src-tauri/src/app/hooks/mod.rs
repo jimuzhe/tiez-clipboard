@@ -64,8 +64,13 @@ fn quick_paste_modifier_from_settings() -> String {
         let settings = handle.state::<SettingsState>();
         // Never block inside WH_KEYBOARD_LL: use try_lock so OS keyboard input
         // cannot stall if another thread is updating settings.
-        if let Ok(guard) = settings.quick_paste_modifier.try_lock() {
-            return guard.to_ascii_lowercase();
+        let modifier = settings
+            .quick_paste_modifier
+            .try_lock()
+            .ok()
+            .map(|guard| guard.to_ascii_lowercase());
+        if let Some(modifier) = modifier {
+            return modifier;
         }
     }
 
