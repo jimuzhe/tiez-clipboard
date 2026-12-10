@@ -316,7 +316,9 @@
   line-clamp: unset;
 }
 
-.content-preview.file-preview {
+.content-preview.file-preview,
+.content-preview.color-preview,
+.content-preview.link-preview {
   display: block;
   -webkit-box-orient: unset;
   -webkit-line-clamp: unset;
@@ -328,15 +330,43 @@
   align-items: center;
   gap: 10px;
   min-height: 36px;
+  padding: 2px 0;
 }
 
 .color-code-swatch {
+  position: relative;
+  display: block;
   width: 28px;
   height: 28px;
   flex-shrink: 0;
   border-radius: var(--radius-md);
   border: 1px solid var(--line-soft);
+  overflow: hidden;
   box-shadow: inset 0 0 0 1px rgba(var(--highlight-rgb), 0.18);
+}
+
+.color-code-swatch.has-alpha {
+  background-image:
+    linear-gradient(45deg, rgba(var(--neutral-rgb), 0.14) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(var(--neutral-rgb), 0.14) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(var(--neutral-rgb), 0.14) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(var(--neutral-rgb), 0.14) 75%);
+  background-size: 8px 8px;
+  background-position: 0 0, 0 4px, 4px -4px, -4px 0;
+}
+
+.color-code-swatch-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.color-code-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
 }
 
 .color-code-value {
@@ -344,10 +374,86 @@
   font-family: var(--font-mono);
   font-size: var(--clipboard-item-font-size);
   font-weight: 700;
+  line-height: 1.25;
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.color-code-sub {
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs);
+  line-height: 1.25;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.link-code-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.link-preview-url {
+  color: var(--accent-color);
+  font-size: var(--clipboard-item-font-size);
+  line-height: 1.4;
+  word-break: break-all;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.link-preview-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--font-size-2xs);
+  color: var(--text-muted);
+}
+
+.link-protocol-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-element);
+  border: 1px solid var(--line-soft);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.link-protocol-badge.is-secure {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent-color) 24%, transparent);
+  color: var(--accent-color);
+}
+
+.link-preview-host {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+}
+
+.link-preview-params-count {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  color: var(--text-muted);
 }
 
 /* Reserve the thumbnail's height before the file has loaded, so the card does
@@ -500,15 +606,48 @@
   gap: 2px;
 }
 
+.file-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .file-name {
   font-weight: 700;
   font-size: var(--clipboard-item-font-size);
-  line-height: 1.2;
+  line-height: 1.25;
   margin: 0;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--text-primary);
+}
+
+.file-size-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-element);
+  border: 1px solid var(--line-soft);
+  color: var(--text-secondary);
+  font-size: var(--font-size-2xs);
+  font-weight: 500;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+
+.file-size-badge.is-missing {
+  color: var(--text-muted);
+  opacity: 0.78;
+}
+
+.file-type-svg {
+  display: block;
+  flex-shrink: 0;
 }
 
 .file-hint {

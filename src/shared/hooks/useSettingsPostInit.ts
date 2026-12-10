@@ -80,6 +80,7 @@ interface UseSettingsPostInitOptions {
   setHideUnselectedItemActions: (val: boolean) => void;
   setCompactShowTime: (val: boolean) => void;
   setSplitViewEnabled: (val: boolean) => void;
+  setDetailEnhancedPreview: (val: boolean) => void;
 
   setDeleteAfterPaste: (val: boolean) => void;
   setMoveToTopAfterPaste: (val: boolean) => void;
@@ -174,6 +175,7 @@ export const useSettingsPostInit = ({
   setHideUnselectedItemActions,
   setCompactShowTime,
   setSplitViewEnabled,
+  setDetailEnhancedPreview,
 
   setDeleteAfterPaste,
   setMoveToTopAfterPaste,
@@ -360,6 +362,7 @@ export const useSettingsPostInit = ({
     setCompactShowTime(settings["app.compact_show_time"] === "true");
     // On by default: only an explicit "false" turns the wide two-column layout off.
     setSplitViewEnabled(settings["app.split_view"] !== "false");
+    setDetailEnhancedPreview(settings["app.detail_enhanced_preview"] !== "false");
 
 
     // These have false as default, so check for 'true'
@@ -566,6 +569,7 @@ export const useSettingsPostInit = ({
     setHideUnselectedItemActions,
     setCompactShowTime,
     setSplitViewEnabled,
+  setDetailEnhancedPreview,
 
     setDeleteAfterPaste,
     setMoveToTopAfterPaste,

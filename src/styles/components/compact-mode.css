@@ -942,6 +942,16 @@ html.compact-show-time .history-item.compact:has(.item-tags-container) {
     border-radius: var(--compact-media-radius);
 }
 
+.history-item.compact .color-code-sub,
+.history-item.compact .link-preview-meta {
+    display: none;
+}
+
+.history-item.compact .link-preview-url {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+}
+
 @media (prefers-reduced-motion: reduce) {
     .history-item.compact .item-actions .btn-icon {
         transition: none;

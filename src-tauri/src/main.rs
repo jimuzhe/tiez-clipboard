@@ -179,6 +179,7 @@ fn main() -> AppResult<()> {
             app::commands::discover_clipboard_import_sources,
             app::commands::get_clipboard_history,
             app::commands::read_text_file_preview,
+            app::commands::get_files_metadata,
             app::commands::import_clipboard_data,
             app::commands::export_secure_transfer,
             app::commands::import_secure_transfer,

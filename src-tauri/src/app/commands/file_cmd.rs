@@ -484,9 +484,61 @@ pub async fn read_text_file_preview(path: String) -> Result<TextFilePreview, Str
     }).await.map_err(|e| e.to_string())?
 }
 
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct FileMetadataItem {
+    pub path: String,
+    pub exists: bool,
+    pub is_dir: bool,
+    pub size: Option<u64>,
+}
+
+const MAX_METADATA_BATCH: usize = 200;
+
+fn inspect_files_metadata_sync(paths: Vec<String>) -> Vec<FileMetadataItem> {
+    paths
+        .into_iter()
+        .take(MAX_METADATA_BATCH)
+        .map(|path| {
+            let trimmed = path.trim();
+            if trimmed.is_empty() {
+                return FileMetadataItem {
+                    path,
+                    exists: false,
+                    is_dir: false,
+                    size: None,
+                };
+            }
+            match std::fs::metadata(trimmed) {
+                Ok(meta) => {
+                    let is_dir = meta.is_dir();
+                    FileMetadataItem {
+                        path,
+                        exists: true,
+                        is_dir,
+                        size: if is_dir { None } else { Some(meta.len()) },
+                    }
+                }
+                Err(_) => FileMetadataItem {
+                    path,
+                    exists: false,
+                    is_dir: false,
+                    size: None,
+                },
+            }
+        })
+        .collect()
+}
+
+#[tauri::command]
+pub async fn get_files_metadata(paths: Vec<String>) -> AppResult<Vec<FileMetadataItem>> {
+    tauri::async_runtime::spawn_blocking(move || inspect_files_metadata_sync(paths))
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::copy_file_to;
+    use super::{copy_file_to, inspect_files_metadata_sync};
 
     #[test]
     fn saving_a_file_onto_itself_keeps_its_content() {
@@ -502,6 +554,37 @@ mod tests {
         let copy = dir.join("copy.png");
         copy_file_to(&file, &copy).unwrap();
         assert_eq!(std::fs::read(&copy).unwrap(), b"image bytes");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn inspects_file_dir_and_missing_metadata() {
+        let dir = std::env::temp_dir().join(format!("tiez-file-meta-{}", std::process::id()));
+        let sub = dir.join("nested");
+        std::fs::create_dir_all(&sub).unwrap();
+        let file = dir.join("plan.pdf");
+        std::fs::write(&file, b"0123456789abcdef").unwrap();
+        let missing = dir.join("missing.pdf");
+
+        let results = inspect_files_metadata_sync(vec![
+            file.to_string_lossy().to_string(),
+            sub.to_string_lossy().to_string(),
+            missing.to_string_lossy().to_string(),
+        ]);
+
+        assert_eq!(results.len(), 3);
+        assert!(results[0].exists);
+        assert!(!results[0].is_dir);
+        assert_eq!(results[0].size, Some(16));
+
+        assert!(results[1].exists);
+        assert!(results[1].is_dir);
+        assert_eq!(results[1].size, None);
+
+        assert!(!results[2].exists);
+        assert!(!results[2].is_dir);
+        assert_eq!(results[2].size, None);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

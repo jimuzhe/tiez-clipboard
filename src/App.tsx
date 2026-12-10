@@ -271,6 +271,8 @@ const App = () => {
     setCompactShowTime,
     splitViewEnabled,
     setSplitViewEnabled,
+    detailEnhancedPreview,
+    setDetailEnhancedPreview,
     clipboardItemFontSize,
     setClipboardItemFontSize,
     clipboardTagFontSize,
@@ -673,6 +675,7 @@ const App = () => {
     setHideUnselectedItemActions,
     setCompactShowTime,
     setSplitViewEnabled,
+    setDetailEnhancedPreview,
 
     setDeleteAfterPaste,
     setMoveToTopAfterPaste,
@@ -1459,6 +1462,7 @@ const App = () => {
               isAIProcessing={!!detailItem && (aiDetails[detailItem.id]?.processing ?? processingAiId === detailItem.id)}
               aiDetail={detailItem ? aiDetails[detailItem.id] : undefined}
               showSourceAppIcon={showSourceAppIcon}
+              enhancedPreview={detailEnhancedPreview}
               tagInput={tagInput}
               tagSuggestions={allTags}
               onTagInput={setTagInput}

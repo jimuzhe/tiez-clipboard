@@ -59,6 +59,8 @@ interface AppearanceSettingsGroupProps {
     setCompactShowTime: (val: boolean) => void;
     splitViewEnabled: boolean;
     setSplitViewEnabled: (val: boolean) => void;
+    detailEnhancedPreview: boolean;
+    setDetailEnhancedPreview: (val: boolean) => void;
     clipboardItemFontSize: number;
     setClipboardItemFontSize: (val: number) => void;
     clipboardTagFontSize: number;
@@ -99,6 +101,8 @@ const AppearanceSettingsGroup = ({
     setCompactShowTime,
     splitViewEnabled,
     setSplitViewEnabled,
+    detailEnhancedPreview,
+    setDetailEnhancedPreview,
     clipboardItemFontSize,
     setClipboardItemFontSize,
     clipboardTagFontSize,
@@ -446,6 +450,25 @@ const AppearanceSettingsGroup = ({
                         }}
                     />
                 </div>
+
+                {splitViewEnabled && (
+                    <div className="setting-item is-child">
+                        <LabelWithHint
+                            label={t('detail_enhanced_preview')}
+                            hint={t('detail_enhanced_preview_hint')}
+                            hintKey="detail_enhanced_preview"
+                        />
+                        <SettingSwitch
+                            aria-label={t('detail_enhanced_preview')}
+                            checked={detailEnhancedPreview}
+                            onChange={(e) => {
+                                const val = e.target.checked;
+                                setDetailEnhancedPreview(val);
+                                saveAppSetting('detail_enhanced_preview', String(val));
+                            }}
+                        />
+                    </div>
+                )}
 
                 <div className="setting-item">
                     <LabelWithHint

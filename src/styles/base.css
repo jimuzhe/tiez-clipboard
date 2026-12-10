@@ -42,6 +42,15 @@
   --tint-purple: #7c3aed;
   --tint-purple-rgb: 124, 58, 237;
 
+  /* Syntax highlighting roles for code previews (light mode defaults). */
+  --syntax-keyword: #2563eb;
+  --syntax-string: #047857;
+  --syntax-comment: var(--text-muted);
+  --syntax-number: #b45309;
+  --syntax-function: #7c3aed;
+  --syntax-tag: #be123c;
+  --syntax-flag: #6d28d9;
+
   /* Platform chrome: fixed by the operating system, not by the theme. */
   --window-close-background: #c42b1c;
   --window-close-background-pressed: #a52217;
@@ -415,6 +424,14 @@
     --panel-divider-color: rgba(255, 255, 255, 0.08);
     --button-active-shadow: 0 6px 14px rgba(0, 0, 0, 0.28);
     --card-active-shadow: 0 10px 24px rgba(0, 0, 0, 0.32);
+
+    --syntax-keyword: #60a5fa;
+    --syntax-string: #34d399;
+    --syntax-comment: var(--text-muted);
+    --syntax-number: #fbbf24;
+    --syntax-function: #c084fc;
+    --syntax-tag: #fb7185;
+    --syntax-flag: #a78bfa;
   }
 }
 
@@ -477,6 +494,14 @@ body.dark-mode {
   --toast-background: color-mix(in srgb, var(--bg-input) 95%, var(--bg-panel) 5%);
   --menu-background: color-mix(in srgb, var(--bg-input) 95%, var(--bg-panel) 5%);
   --popover-backdrop-filter: blur(28px) saturate(180%);
+
+  --syntax-keyword: #60a5fa;
+  --syntax-string: #34d399;
+  --syntax-comment: var(--text-muted);
+  --syntax-number: #fbbf24;
+  --syntax-function: #c084fc;
+  --syntax-tag: #fb7185;
+  --syntax-flag: #a78bfa;
 }
 
 /* App chrome (buttons, labels, list rows) is not selectable, so a slightly

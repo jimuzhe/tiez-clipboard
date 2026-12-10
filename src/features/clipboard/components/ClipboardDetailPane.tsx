@@ -14,11 +14,17 @@ import {
 } from "react";
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import {
+  Check,
   ClipboardPaste,
+  Copy,
   ExternalLink,
   Eye,
   EyeOff,
+  Globe,
+  Link2,
   Loader2,
+  Lock,
+  Mail,
   MoreHorizontal,
   PictureInPicture2,
   Pin,
@@ -31,7 +37,21 @@ import {
 } from "lucide-react";
 import type { ClipboardEntry } from "../../../shared/types";
 import HtmlContent from "../../../shared/components/HtmlContent";
+import FileTypeIcon from "../../../shared/components/FileTypeIcon";
+import HighlightedCode from "../../../shared/components/HighlightedCode";
 import { toTauriLocalImageSrc } from "../../../shared/lib/localImageSrc";
+import { getFileIcon, peekFileIcon } from "../../../shared/lib/fileIcon";
+import {
+  describeFileKind,
+  formatFileSize,
+  getFilesMetadata,
+  peekFileMetadata,
+  splitFilePath,
+  type FileMetadata
+} from "../../../shared/lib/fileMeta";
+import { parseStandaloneColor } from "../../../shared/lib/colorPreview";
+import { parseLinkPreview } from "../../../shared/lib/urlPreview";
+import { detectCodeLanguage } from "../../../shared/lib/codeHighlight";
 import { getSourceAppIcon, peekSourceAppIcon } from "../../../shared/lib/sourceAppIcon";
 import { isTauriRuntime } from "../../../shared/lib/tauriRuntime";
 import { openPinStickerWindow } from "../lib/pinStickerControls";
@@ -73,6 +93,7 @@ interface ClipboardDetailPaneProps {
   isAIProcessing: boolean;
   aiDetail?: AiDetail;
   showSourceAppIcon: boolean;
+  enhancedPreview?: boolean;
   tagInput: string;
   tagSuggestions: string[];
   onTagInput: (value: string) => void;
@@ -86,6 +107,8 @@ const LIST_CONTENT_LIMIT = 1990;
 const MAX_DISPLAY_CHARS = 100_000;
 /** Files listed in the detail pane; the rest are summarised. */
 const MAX_LISTED_FILES = 200;
+/** Cap per-row native icon IPC lookups in multi-file clips; the rest use FileTypeIcon. */
+const MAX_DETAIL_FILE_ICONS = 24;
 // Keyed by id but checked against the list copy, which changes when an AI
 // action rewrites the entry in place.
 const fullContentCache = new Map<number, { source: string; text: string }>();
@@ -161,7 +184,7 @@ const IconAction = ({ label, active, className, children, ...rest }: IconActionP
   </button>
 );
 
-type DetailActionBarProps = Omit<ClipboardDetailPaneProps, "item" | "language" | "isSensitiveHidden" | "showSourceAppIcon" | "tagInput" | "tagSuggestions" | "onTagInput" | "noteDraft" | "onNoteDraftChange"> & {
+type DetailActionBarProps = Omit<ClipboardDetailPaneProps, "item" | "language" | "isSensitiveHidden" | "showSourceAppIcon" | "enhancedPreview" | "tagInput" | "tagSuggestions" | "onTagInput" | "noteDraft" | "onNoteDraftChange"> & {
   item: ClipboardEntry;
 };
 
@@ -400,6 +423,7 @@ const ClipboardDetailPane = ({
   isAIProcessing,
   aiDetail,
   showSourceAppIcon,
+  enhancedPreview = true,
   tagInput,
   tagSuggestions,
   onTagInput,
@@ -412,6 +436,35 @@ const ClipboardDetailPane = ({
   const [imageSize, setImageSize] = useState<{ id: number; w: number; h: number } | null>(null);
   const [imageFailedId, setImageFailedId] = useState<number | null>(null);
   const [appIcon, setAppIcon] = useState<string | null>(null);
+  const [copiedCellKey, setCopiedCellKey] = useState<string | null>(null);
+  const [previewModeOverride, setPreviewModeOverride] = useState<{ id: number; enhanced: boolean } | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setPreviewModeOverride(null);
+  }, [enhancedPreview]);
+
+  useEffect(() => {
+    setCopiedCellKey(null);
+    if (copiedTimerRef.current) {
+      clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = null;
+    }
+  }, [item?.id]);
+
+  useEffect(() => () => {
+    if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+  }, []);
+
+  const copyDetailSnippet = (key: string, value: string) => {
+    actions.copyAIText(value);
+    setCopiedCellKey(key);
+    if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    copiedTimerRef.current = setTimeout(() => {
+      setCopiedCellKey((current) => (current === key ? null : current));
+      copiedTimerRef.current = null;
+    }, 1200);
+  };
 
   const sourcePath = item?.source_app_path?.trim() || null;
   useEffect(() => {
@@ -438,17 +491,110 @@ const ClipboardDetailPane = ({
     () => (item?.content_type === "file" ? item.content.split("\n").map((p) => p.trim()).filter(Boolean) : []),
     [item]
   );
+  const listedFilePaths = useMemo(() => filePaths.slice(0, MAX_LISTED_FILES), [filePaths]);
+  const [fileMetaMap, setFileMetaMap] = useState<Map<string, FileMetadata | null>>(() => {
+    const map = new Map<string, FileMetadata | null>();
+    for (const p of listedFilePaths) {
+      const cached = peekFileMetadata(p);
+      if (cached !== undefined) map.set(p, cached);
+    }
+    return map;
+  });
+  const [fileIconMap, setFileIconMap] = useState<Map<string, string | null>>(() => {
+    const map = new Map<string, string | null>();
+    for (const p of listedFilePaths.slice(0, MAX_DETAIL_FILE_ICONS)) {
+      const cached = peekFileIcon(p);
+      if (cached !== undefined) map.set(p, cached);
+    }
+    return map;
+  });
+
+  useEffect(() => {
+    if (!item || item.content_type !== "file" || isSensitiveHidden || listedFilePaths.length === 0) {
+      setFileMetaMap(new Map());
+      return;
+    }
+    const cached = new Map<string, FileMetadata | null>();
+    for (const p of listedFilePaths) {
+      const hit = peekFileMetadata(p);
+      if (hit !== undefined) cached.set(p, hit);
+    }
+    setFileMetaMap(cached);
+    if (cached.size === listedFilePaths.length) return;
+
+    let alive = true;
+    void getFilesMetadata(listedFilePaths).then((resolved) => {
+      if (alive) setFileMetaMap(resolved);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [item, isSensitiveHidden, listedFilePaths]);
+
+  useEffect(() => {
+    if (!item || item.content_type !== "file" || isSensitiveHidden || listedFilePaths.length === 0) {
+      setFileIconMap(new Map());
+      return;
+    }
+    const targets = listedFilePaths.slice(0, MAX_DETAIL_FILE_ICONS);
+    const cached = new Map<string, string | null>();
+    const pending: string[] = [];
+    for (const p of targets) {
+      const hit = peekFileIcon(p);
+      if (hit !== undefined) cached.set(p, hit);
+      else pending.push(p);
+    }
+    setFileIconMap(cached);
+    if (pending.length === 0) return;
+
+    let alive = true;
+    void Promise.all(pending.map((p) => getFileIcon(p).then((icon) => [p, icon] as const))).then((entries) => {
+      if (!alive) return;
+      setFileIconMap((prev) => {
+        const next = new Map(prev);
+        for (const [p, icon] of entries) next.set(p, icon);
+        return next;
+      });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [item, isSensitiveHidden, listedFilePaths]);
+
   // The file shown below the list; the first previewable one until another is picked.
   const [pickedFile, setPickedFile] = useState<{ id: number; path: string } | null>(null);
   const previewPath = (pickedFile?.id === item?.id ? pickedFile?.path : undefined)
     ?? filePaths.find(isTextPreviewable);
+  const originalType = originalItem?.content_type ?? item?.content_type ?? "";
+  const parsedColor = useMemo(
+    () => (item ? parseStandaloneColor(originalType, text) : null),
+    [item, originalType, text]
+  );
+  const parsedLink = useMemo(
+    () => (item && (originalType === "url" || originalType === "link")
+      ? parseLinkPreview(text)
+      : null),
+    [item, originalType, text]
+  );
+  const codeLang = useMemo(
+    () => (item && originalType === "code" && !parsedColor ? detectCodeLanguage(text) : null),
+    [item, originalType, parsedColor, text]
+  );
 
   if (!item) {
     return <div className="detail-empty">{t("detail_empty")}</div>;
   }
 
   const locale = localeFor(language);
-  const originalType = originalItem?.content_type ?? item.content_type;
+  const supportsEnhancedPreview = !isSensitiveHidden && (
+    item.content_type === "file" ||
+    !!parsedColor ||
+    !!parsedLink ||
+    originalType === "code"
+  );
+  const effectiveEnhanced = previewModeOverride?.id === item.id
+    ? previewModeOverride.enhanced
+    : enhancedPreview;
   const formatTime = (ms?: number) => (ms
     ? new Date(ms).toLocaleString(locale, {
         month: "short",
@@ -459,6 +605,89 @@ const ClipboardDetailPane = ({
     : "");
   const copiedAt = item.created_at || item.timestamp;
   const displayText = text.length > MAX_DISPLAY_CHARS ? text.slice(0, MAX_DISPLAY_CHARS) : text;
+
+  const missingLabel = language === "en"
+    ? "File unavailable"
+    : language === "tw"
+      ? "檔案不存在"
+      : "文件不存在";
+
+  const colorLabels = language === "en"
+    ? {
+        copyHint: "Click to copy",
+        copied: "Copied",
+        whiteBg: "On white",
+        blackBg: "On black",
+      }
+    : language === "tw"
+      ? {
+          copyHint: "點擊複製",
+          copied: "已複製",
+          whiteBg: "白底對比",
+          blackBg: "黑底對比",
+        }
+      : {
+          copyHint: "点击复制",
+          copied: "已复制",
+          whiteBg: "白底对比",
+          blackBg: "黑底对比",
+        };
+
+  const linkLabels = language === "en"
+    ? {
+        openLink: "Open link",
+        paramsTitle: "Query parameters",
+        moreParams: (n: number) => `+${n} more parameters`,
+      }
+    : language === "tw"
+      ? {
+          openLink: "開啟連結",
+          paramsTitle: "查詢參數",
+          moreParams: (n: number) => `另有 ${n} 個參數`,
+        }
+      : {
+          openLink: "打开链接",
+          paramsTitle: "查询参数",
+          moreParams: (n: number) => `另有 ${n} 个参数`,
+        };
+
+  let detailHeaderInfo = "";
+  if (item.content_type === "file" && !isSensitiveHidden) {
+    if (filePaths.length === 1 && effectiveEnhanced) {
+      const singleMeta = fileMetaMap.get(filePaths[0]);
+      if (singleMeta?.exists) {
+        detailHeaderInfo = singleMeta.is_dir
+          ? describeFileKind("", true, language)
+          : formatFileSize(singleMeta.size);
+      }
+    } else if (filePaths.length > 1) {
+      let totalBytes = 0;
+      let sizedCount = 0;
+      if (effectiveEnhanced) {
+        for (const p of listedFilePaths) {
+          const m = fileMetaMap.get(p);
+          if (m?.exists && !m.is_dir && typeof m.size === "number") {
+            totalBytes += m.size;
+            sizedCount += 1;
+          }
+        }
+      }
+      const totalLabel = sizedCount > 0 ? formatFileSize(totalBytes) : "";
+      detailHeaderInfo = totalLabel
+        ? `${t("detail_files")}: ${filePaths.length} · ${totalLabel}`
+        : `${t("detail_files")}: ${filePaths.length}`;
+    }
+  } else if (parsedColor && effectiveEnhanced && !isSensitiveHidden) {
+    detailHeaderInfo = parsedColor.hasAlpha && parsedColor.alphaPercent
+      ? `${parsedColor.format} · ${parsedColor.alphaPercent}`
+      : "HEX · RGB · HSL";
+  } else if (parsedLink && effectiveEnhanced && !isSensitiveHidden) {
+    detailHeaderInfo = parsedLink.host || parsedLink.protocol;
+  } else if (codeLang && effectiveEnhanced && !isSensitiveHidden) {
+    const lineCount = text.split(/\r?\n/).length;
+    const lineUnit = language === "en" ? (lineCount === 1 ? "line" : "lines") : "行";
+    detailHeaderInfo = `${codeLang.label} · ${lineCount} ${lineUnit}`;
+  }
 
   let preview: ReactNode;
   if (isSensitiveHidden) {
@@ -490,48 +719,287 @@ const ClipboardDetailPane = ({
   } else if (item.content_type === "video") {
     preview = <video className="detail-image" src={mediaSrc(item)} controls muted preload="metadata" />;
   } else if (item.content_type === "file") {
-    // With several files, the list comes first and each previewable one can be
-    // picked; the preview used to sit on top showing only the first file.
     const choosable = filePaths.length > 1;
-    preview = (
-      <>
-      <ul className={`detail-files${choosable && previewPath ? " has-preview" : ""}`}>
-        {/* Capped: a list of thousands of files mounted thousands of rows. */}
-        {filePaths.slice(0, MAX_LISTED_FILES).map((path) => {
-          const name = (
-            <>
-              <strong>{path.split(/[\\/]/).pop() || path}</strong>
-              <span>{path}</span>
-            </>
-          );
-          return (
-            <li key={path}>
-              {!choosable ? name : isTextPreviewable(path) ? (
-                <button
-                  type="button"
-                  className="detail-file-row"
-                  aria-pressed={path === previewPath}
-                  onClick={() => setPickedFile({ id: item.id, path })}
-                >
-                  {name}
-                </button>
+    if (!effectiveEnhanced) {
+      preview = (
+        <>
+          <ul className={`detail-files${choosable && previewPath ? " has-preview" : ""}`}>
+            {listedFilePaths.map((path) => (
+              <li key={path}>
+                {choosable && isTextPreviewable(path) ? (
+                  <button
+                    type="button"
+                    className="detail-file-raw-btn"
+                    aria-pressed={path === previewPath}
+                    onClick={() => setPickedFile({ id: item.id, path })}
+                  >
+                    {path}
+                  </button>
+                ) : (
+                  <div className="detail-file-raw-path">{path}</div>
+                )}
+              </li>
+            ))}
+            {filePaths.length > MAX_LISTED_FILES && (
+              <li className="detail-files-more">
+                {t("detail_more_files").replace("{count}", String(filePaths.length - MAX_LISTED_FILES))}
+              </li>
+            )}
+          </ul>
+          <TextFilePreview path={previewPath} language={language} enhanced={false} />
+        </>
+      );
+    } else if (!choosable && filePaths.length === 1) {
+      const path = filePaths[0];
+      const { fileName, dirPath, extension } = splitFilePath(path);
+      const meta = fileMetaMap.get(path);
+      const nativeIcon = fileIconMap.get(path);
+      const isMissing = item.file_preview_exists === false || meta?.exists === false;
+      const isDir = meta?.is_dir ?? false;
+      const kindLabel = describeFileKind(extension, isDir, language);
+      const sizeLabel = meta?.exists && !isDir ? formatFileSize(meta.size) : "";
+      const metaSummary = isMissing
+        ? missingLabel
+        : sizeLabel
+          ? `${sizeLabel} · ${kindLabel}`
+          : kindLabel;
+
+      preview = (
+        <>
+          <div className={`detail-file-card${isMissing ? " is-missing" : ""}`} title={path}>
+            <div className="detail-file-icon">
+              {nativeIcon ? (
+                <img src={nativeIcon} alt="" className="detail-file-icon-img" draggable={false} />
               ) : (
-                <div className="detail-file-row">{name}</div>
+                <FileTypeIcon filePath={path} isDir={isDir} size={34} />
               )}
-            </li>
-          );
-        })}
-        {filePaths.length > MAX_LISTED_FILES && (
-          <li className="detail-files-more">
-            {t("detail_more_files").replace("{count}", String(filePaths.length - MAX_LISTED_FILES))}
-          </li>
-        )}
-      </ul>
-      <TextFilePreview path={previewPath} language={language} />
-      </>
-    );
+            </div>
+            <div className="detail-file-info">
+              <strong className="detail-file-name">{fileName}</strong>
+              {dirPath && <span className="detail-file-dir">{dirPath}</span>}
+              <span className="detail-file-meta">{metaSummary}</span>
+            </div>
+          </div>
+          <TextFilePreview path={previewPath} language={language} enhanced onCopy={actions.copyAIText} />
+        </>
+      );
+    } else {
+      // With several files, the list comes first and each previewable one can be
+      // picked; the preview sits below showing whichever file is selected.
+      preview = (
+        <>
+          <ul className={`detail-files${choosable && previewPath ? " has-preview" : ""}`}>
+            {listedFilePaths.map((path) => {
+              const { fileName, dirPath, extension } = splitFilePath(path);
+              const meta = fileMetaMap.get(path);
+              const nativeIcon = fileIconMap.get(path);
+              const isMissing = meta?.exists === false;
+              const isDir = meta?.is_dir ?? false;
+              const kindLabel = describeFileKind(extension, isDir, language);
+              const badgeText = isMissing
+                ? missingLabel
+                : isDir
+                  ? kindLabel
+                  : formatFileSize(meta?.size);
+              const subLine = dirPath ? `${dirPath} · ${kindLabel}` : kindLabel;
+
+              const rowContent = (
+                <>
+                  <div className="detail-file-icon is-compact">
+                    {nativeIcon ? (
+                      <img src={nativeIcon} alt="" className="detail-file-icon-img" draggable={false} />
+                    ) : (
+                      <FileTypeIcon filePath={path} isDir={isDir} size={24} />
+                    )}
+                  </div>
+                  <div className="detail-file-row-body">
+                    <div className="detail-file-row-head">
+                      <strong className="detail-file-name">{fileName}</strong>
+                      {badgeText && (
+                        <span className={`file-size-badge${isMissing ? " is-missing" : ""}`}>
+                          {badgeText}
+                        </span>
+                      )}
+                    </div>
+                    <span className="detail-file-row-sub">{subLine}</span>
+                  </div>
+                </>
+              );
+
+              return (
+                <li key={path}>
+                  {isTextPreviewable(path) ? (
+                    <button
+                      type="button"
+                      className="detail-file-row"
+                      aria-pressed={path === previewPath}
+                      title={path}
+                      onClick={() => setPickedFile({ id: item.id, path })}
+                    >
+                      {rowContent}
+                    </button>
+                  ) : (
+                    <div className="detail-file-row" title={path}>{rowContent}</div>
+                  )}
+                </li>
+              );
+            })}
+            {filePaths.length > MAX_LISTED_FILES && (
+              <li className="detail-files-more">
+                {t("detail_more_files").replace("{count}", String(filePaths.length - MAX_LISTED_FILES))}
+              </li>
+            )}
+          </ul>
+          <TextFilePreview path={previewPath} language={language} enhanced onCopy={actions.copyAIText} />
+        </>
+      );
+    }
   } else if (originalItem?.content_type === "rich_text" && originalItem.html_content) {
     preview = <HtmlContent htmlContent={originalItem.html_content} fallbackText={text} className="detail-rich" eager />;
+  } else if (parsedColor && effectiveEnhanced) {
+    const colorCells = [
+      { key: "hex", label: parsedColor.hasAlpha ? "HEXA" : "HEX", display: parsedColor.hex, copy: parsedColor.hex },
+      { key: "rgb", label: parsedColor.hasAlpha ? "RGBA" : "RGB", display: parsedColor.rgbDisplay, copy: parsedColor.rgbCopy },
+      { key: "hsl", label: parsedColor.hasAlpha ? "HSLA" : "HSL", display: parsedColor.hslDisplay, copy: parsedColor.hslCopy },
+    ];
+    const heroPill = parsedColor.alphaPercent
+      ? `${parsedColor.format} · ${parsedColor.alphaPercent}`
+      : parsedColor.format;
+    const wcagBadge = (ratio: number) => (ratio >= 7 ? "AAA" : ratio >= 4.5 ? "AA" : null);
+    const whiteGrade = wcagBadge(parsedColor.contrastWhite);
+    const blackGrade = wcagBadge(parsedColor.contrastBlack);
+
+    preview = (
+      <div className="detail-color-card">
+        <div className={`detail-color-hero${parsedColor.hasAlpha ? " has-alpha" : ""}`}>
+          <div className="detail-color-hero-fill" style={{ background: parsedColor.cssColor }} />
+          <div className={`detail-color-hero-content ${parsedColor.heroTextTone === "light" ? "is-light-text" : "is-dark-text"}`}>
+            <strong className="detail-color-hero-value">{parsedColor.raw}</strong>
+            <span className="detail-color-hero-pill">{heroPill}</span>
+          </div>
+        </div>
+        <div className="detail-color-grid">
+          {colorCells.map((cell) => {
+            const isCopied = copiedCellKey === `color:${cell.key}`;
+            return (
+              <button
+                key={cell.key}
+                type="button"
+                className={`detail-color-cell${isCopied ? " is-copied" : ""}`}
+                title={isCopied ? colorLabels.copied : `${colorLabels.copyHint}: ${cell.copy}`}
+                onClick={() => copyDetailSnippet(`color:${cell.key}`, cell.copy)}
+              >
+                <span className="detail-color-cell-head">
+                  <small>{cell.label}</small>
+                  {isCopied ? <Check size={11} aria-hidden="true" /> : <Copy size={11} aria-hidden="true" />}
+                </span>
+                <code>{cell.display}</code>
+              </button>
+            );
+          })}
+        </div>
+        <div className="detail-color-contrast">
+          <span className="detail-color-contrast-item">
+            <span>{colorLabels.whiteBg}</span>
+            <strong>{`${parsedColor.contrastWhite.toFixed(1)}:1`}</strong>
+            {whiteGrade && <em className="detail-color-wcag">{whiteGrade}</em>}
+          </span>
+          <span className="detail-color-contrast-item">
+            <span>{colorLabels.blackBg}</span>
+            <strong>{`${parsedColor.contrastBlack.toFixed(1)}:1`}</strong>
+            {blackGrade && <em className="detail-color-wcag">{blackGrade}</em>}
+          </span>
+        </div>
+      </div>
+    );
+  } else if (parsedLink && effectiveEnhanced) {
+    const linkPathLine = `${parsedLink.pathname}${parsedLink.hash}`;
+    preview = (
+      <div className="detail-link-stack">
+        <div className="detail-link-card">
+          <div className="detail-link-icon" aria-hidden="true">
+            {parsedLink.isMailto ? (
+              <Mail size={20} />
+            ) : parsedLink.isHttp ? (
+              <Globe size={20} />
+            ) : (
+              <Link2 size={20} />
+            )}
+          </div>
+          <div className="detail-link-body">
+            <div className="detail-link-head">
+              <span className={`link-protocol-badge${parsedLink.isSecure ? " is-secure" : ""}`}>
+                {parsedLink.isSecure ? <Lock size={10} aria-hidden="true" /> : <Globe size={10} aria-hidden="true" />}
+                <span>{parsedLink.protocol}</span>
+              </span>
+              {parsedLink.host && <strong className="detail-link-host">{parsedLink.host}</strong>}
+            </div>
+            <div className="detail-link-url-row">
+              <span className="detail-link-url-text">{parsedLink.raw}</span>
+              <button
+                type="button"
+                className="detail-link-open-btn"
+                title={linkLabels.openLink}
+                aria-label={linkLabels.openLink}
+                onClick={() => actions.open(item)}
+              >
+                <ExternalLink size={13} aria-hidden="true" />
+              </button>
+            </div>
+            {linkPathLine && (
+              <div className="detail-link-path" title={linkPathLine}>{linkPathLine}</div>
+            )}
+          </div>
+        </div>
+        {parsedLink.params.length > 0 && (
+          <div className="detail-link-params">
+            <div className="detail-link-params-head">
+              <span>{linkLabels.paramsTitle}</span>
+              <span className="detail-link-params-badge">{parsedLink.totalParams}</span>
+            </div>
+            <div className="detail-link-params-list">
+              {parsedLink.params.map((param, idx) => {
+                const cellKey = `param:${idx}:${param.key}`;
+                const isCopied = copiedCellKey === cellKey;
+                return (
+                  <button
+                    key={cellKey}
+                    type="button"
+                    className={`detail-link-param-row${isCopied ? " is-copied" : ""}`}
+                    title={isCopied ? colorLabels.copied : `${colorLabels.copyHint}: ${param.value || param.key}`}
+                    onClick={() => copyDetailSnippet(cellKey, param.value || param.key)}
+                  >
+                    <span className="detail-link-param-key">{param.key}</span>
+                    <span className="detail-link-param-val">{param.value || "—"}</span>
+                    <span className="detail-link-param-copy" aria-hidden="true">
+                      {isCopied ? <Check size={11} /> : <Copy size={11} />}
+                    </span>
+                  </button>
+                );
+              })}
+              {parsedLink.moreParamsCount > 0 && (
+                <div className="detail-link-params-more">
+                  {linkLabels.moreParams(parsedLink.moreParamsCount)}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  } else if (originalType === "code" && effectiveEnhanced) {
+    preview = (
+      <HighlightedCode
+        code={displayText}
+        language={language}
+        onCopy={actions.copyAIText}
+        truncatedHint={
+          text.length > MAX_DISPLAY_CHARS
+            ? t("detail_truncated").replace("{n}", MAX_DISPLAY_CHARS.toLocaleString(locale))
+            : undefined
+        }
+      />
+    );
   } else {
     preview = (
       <pre className={`detail-text${originalItem?.content_type === "code" ? " is-code" : ""}`}>
@@ -559,17 +1027,30 @@ const ClipboardDetailPane = ({
           {item.content_type === "image" && imageSize?.id === item.id && (
             <span className="detail-media-info">{`${imageSize.w} × ${imageSize.h}`}</span>
           )}
-          {filePaths.length > 1 && <span className="detail-media-info">{t("detail_files")}: {filePaths.length}</span>}
+          {detailHeaderInfo && <span className="detail-media-info">{detailHeaderInfo}</span>}
         </div>
-        {!!copiedAt && (
-          <time
-            className="detail-timestamp"
-            dateTime={new Date(copiedAt).toISOString()}
-            title={`${t("detail_copied_at")}: ${new Date(copiedAt).toLocaleString(locale)}`}
-          >
-            {formatTime(copiedAt)}
-          </time>
-        )}
+        <div className="detail-header-right">
+          {supportsEnhancedPreview && (
+            <button
+              type="button"
+              className={`detail-mode-toggle${!effectiveEnhanced ? " is-raw" : ""}`}
+              aria-pressed={!effectiveEnhanced}
+              title={effectiveEnhanced ? t("detail_view_raw") : t("detail_view_enhanced")}
+              onClick={() => setPreviewModeOverride({ id: item.id, enhanced: !effectiveEnhanced })}
+            >
+              {effectiveEnhanced ? t("detail_view_raw") : t("detail_view_enhanced")}
+            </button>
+          )}
+          {!!copiedAt && (
+            <time
+              className="detail-timestamp"
+              dateTime={new Date(copiedAt).toISOString()}
+              title={`${t("detail_copied_at")}: ${new Date(copiedAt).toLocaleString(locale)}`}
+            >
+              {formatTime(copiedAt)}
+            </time>
+          )}
+        </div>
       </div>
       {/* Keyed by id so switching entries resets scroll. */}
       <div className="detail-preview" key={`preview-${item.id}`}>
