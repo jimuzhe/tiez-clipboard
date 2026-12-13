@@ -94,7 +94,7 @@ export const useAppState = (): AppState => {
   const [compactMode, setCompactMode] = useState(false);
   const [compactShowTime, setCompactShowTime] = useState(false);
   const [splitViewEnabled, setSplitViewEnabled] = useState(true);
-  const [detailEnhancedPreview, setDetailEnhancedPreview] = useState(true);
+  const [detailEnhancedPreview, setDetailEnhancedPreview] = useState(false);
   const [clipboardItemFontSize, setClipboardItemFontSize] = useState(13);
   const [clipboardTagFontSize, setClipboardTagFontSize] = useState(10);
   const [emojiPanelEnabled, setEmojiPanelEnabled] = useState(false);

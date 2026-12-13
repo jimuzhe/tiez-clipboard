@@ -32,9 +32,7 @@ import {
     ImageOff,
     FileQuestion,
     GripVertical,
-    PictureInPicture2,
-    Globe,
-    Lock
+    PictureInPicture2
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { isItemInteractionActive } from "../lib/itemInteraction";
@@ -57,7 +55,6 @@ import {
     type FileMetadata
 } from "../../../shared/lib/fileMeta";
 import { parseStandaloneColor } from "../../../shared/lib/colorPreview";
-import { parseLinkPreview } from "../../../shared/lib/urlPreview";
 import { originalImageSrc, useImageThumbnail, useVideoThumbnail } from "../../../shared/hooks/useImageThumbnail";
 
 // The wide two-column layout shows the entry in its detail pane, so the
@@ -1211,12 +1208,7 @@ const ClipboardItem = ({
         () => parseStandaloneColor(item.content_type, item.content),
         [item.content, item.content_type]
     );
-    const parsedLink = useMemo(
-        () => (item.content_type === "url" || item.content_type === "link")
-            ? parseLinkPreview(item.content)
-            : null,
-        [item.content, item.content_type]
-    );
+
 
     useEffect(() => {
         let cancelled = false;
@@ -2748,7 +2740,7 @@ const ClipboardItem = ({
             <div className={`content-preview-shell${overlayMetaInPreview ? ' has-overlay-meta' : ''}`}>
                 <div
                     data-content-type={item.content_type}
-                    className={`content-preview ${item.content_type === 'rich_text' ? 'rich-text' : ''} ${hidesFileCard || item.content_type === 'file' ? 'file-preview' : ''} ${parsedColor && !isSensitiveHidden ? 'color-preview' : ''} ${parsedLink && !isSensitiveHidden ? 'link-preview' : ''} ${isSensitiveHidden ? 'sensitive-blur' : ''}`}
+                    className={`content-preview ${item.content_type === 'rich_text' ? 'rich-text' : ''} ${hidesFileCard || item.content_type === 'file' ? 'file-preview' : ''} ${parsedColor && !isSensitiveHidden ? 'color-preview' : ''} ${isSensitiveHidden ? 'sensitive-blur' : ''}`}
                 >
                 {item.content_type === "image" ? (
                     <div
@@ -2945,24 +2937,6 @@ const ClipboardItem = ({
                             <span className="color-code-value">{parsedColor.raw}</span>
                             <span className="color-code-sub">{parsedColor.secondarySummary}</span>
                         </div>
-                    </div>
-                ) : parsedLink && !isSensitiveHidden ? (
-                    <div className="link-code-preview">
-                        <div className="link-preview-url">{parsedLink.raw}</div>
-                        {parsedLink.host && (
-                            <div className="link-preview-meta">
-                                <span className={`link-protocol-badge${parsedLink.isSecure ? " is-secure" : ""}`}>
-                                    {parsedLink.isSecure ? <Lock size={10} aria-hidden="true" /> : <Globe size={10} aria-hidden="true" />}
-                                    <span>{parsedLink.protocol}</span>
-                                </span>
-                                <span className="link-preview-host">{parsedLink.host}</span>
-                                {parsedLink.totalParams > 0 && (
-                                    <span className="link-preview-params-count">
-                                        {`?${parsedLink.totalParams}`}
-                                    </span>
-                                )}
-                            </div>
-                        )}
                     </div>
                 ) : (
                     isSensitiveHidden

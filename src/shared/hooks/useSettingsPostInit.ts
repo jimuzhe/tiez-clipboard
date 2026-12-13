@@ -362,7 +362,8 @@ export const useSettingsPostInit = ({
     setCompactShowTime(settings["app.compact_show_time"] === "true");
     // On by default: only an explicit "false" turns the wide two-column layout off.
     setSplitViewEnabled(settings["app.split_view"] !== "false");
-    setDetailEnhancedPreview(settings["app.detail_enhanced_preview"] !== "false");
+    // Off unless turned on: the right pane shows the entry as plain text by default.
+    setDetailEnhancedPreview(settings["app.detail_enhanced_preview"] === "true");
 
 
     // These have false as default, so check for 'true'

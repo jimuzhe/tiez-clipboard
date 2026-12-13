@@ -15,16 +15,13 @@ import {
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import {
   Check,
+  Globe,
   ClipboardPaste,
   Copy,
   ExternalLink,
   Eye,
   EyeOff,
-  Globe,
-  Link2,
   Loader2,
-  Lock,
-  Mail,
   MoreHorizontal,
   PictureInPicture2,
   Pin,
@@ -50,10 +47,10 @@ import {
   type FileMetadata
 } from "../../../shared/lib/fileMeta";
 import { parseStandaloneColor } from "../../../shared/lib/colorPreview";
-import { parseLinkPreview } from "../../../shared/lib/urlPreview";
 import { detectCodeLanguage } from "../../../shared/lib/codeHighlight";
 import { getSourceAppIcon, peekSourceAppIcon } from "../../../shared/lib/sourceAppIcon";
 import { isTauriRuntime } from "../../../shared/lib/tauriRuntime";
+import { readableUrl } from "../../../shared/lib/readableUrl";
 import { openPinStickerWindow } from "../lib/pinStickerControls";
 import TextFilePreview, { isTextPreviewable } from "./TextFilePreview";
 import DetailAnnotationEditor from "./DetailAnnotationEditor";
@@ -112,6 +109,21 @@ const MAX_DETAIL_FILE_ICONS = 24;
 // Keyed by id but checked against the list copy, which changes when an AI
 // action rewrites the entry in place.
 const fullContentCache = new Map<number, { source: string; text: string }>();
+
+// Let a long link wrap after `/ ? & = #` before it has to split a word.
+// (No regex lookbehind: the macOS 10.13 WebKit cannot parse it.)
+const withUrlBreaks = (url: string): ReactNode[] => {
+  const parts: ReactNode[] = [];
+  let start = 0;
+  for (let i = 0; i < url.length; i += 1) {
+    if ("/?&=#".includes(url[i]) && url[i + 1] !== "/" && i + 1 < url.length) {
+      parts.push(url.slice(start, i + 1), <wbr key={i} />);
+      start = i + 1;
+    }
+  }
+  parts.push(url.slice(start));
+  return parts;
+};
 
 const TEXT_TYPES = new Set(["text", "code", "url", "link"]);
 const AI_ACTION_TYPES = ["task", "mouthpiece", "translate"] as const;
@@ -423,7 +435,7 @@ const ClipboardDetailPane = ({
   isAIProcessing,
   aiDetail,
   showSourceAppIcon,
-  enhancedPreview = true,
+  enhancedPreview = false,
   tagInput,
   tagSuggestions,
   onTagInput,
@@ -570,12 +582,7 @@ const ClipboardDetailPane = ({
     () => (item ? parseStandaloneColor(originalType, text) : null),
     [item, originalType, text]
   );
-  const parsedLink = useMemo(
-    () => (item && (originalType === "url" || originalType === "link")
-      ? parseLinkPreview(text)
-      : null),
-    [item, originalType, text]
-  );
+
   const codeLang = useMemo(
     () => (item && originalType === "code" && !parsedColor ? detectCodeLanguage(text) : null),
     [item, originalType, parsedColor, text]
@@ -586,10 +593,11 @@ const ClipboardDetailPane = ({
   }
 
   const locale = localeFor(language);
+  const isLinkCard = (originalType === "url" || originalType === "link") && !text.includes("\n");
   const supportsEnhancedPreview = !isSensitiveHidden && (
     item.content_type === "file" ||
     !!parsedColor ||
-    !!parsedLink ||
+    isLinkCard ||
     originalType === "code"
   );
   const effectiveEnhanced = previewModeOverride?.id === item.id
@@ -633,24 +641,6 @@ const ClipboardDetailPane = ({
           blackBg: "黑底对比",
         };
 
-  const linkLabels = language === "en"
-    ? {
-        openLink: "Open link",
-        paramsTitle: "Query parameters",
-        moreParams: (n: number) => `+${n} more parameters`,
-      }
-    : language === "tw"
-      ? {
-          openLink: "開啟連結",
-          paramsTitle: "查詢參數",
-          moreParams: (n: number) => `另有 ${n} 個參數`,
-        }
-      : {
-          openLink: "打开链接",
-          paramsTitle: "查询参数",
-          moreParams: (n: number) => `另有 ${n} 个参数`,
-        };
-
   let detailHeaderInfo = "";
   if (item.content_type === "file" && !isSensitiveHidden) {
     if (filePaths.length === 1 && effectiveEnhanced) {
@@ -681,8 +671,6 @@ const ClipboardDetailPane = ({
     detailHeaderInfo = parsedColor.hasAlpha && parsedColor.alphaPercent
       ? `${parsedColor.format} · ${parsedColor.alphaPercent}`
       : "HEX · RGB · HSL";
-  } else if (parsedLink && effectiveEnhanced && !isSensitiveHidden) {
-    detailHeaderInfo = parsedLink.host || parsedLink.protocol;
   } else if (codeLang && effectiveEnhanced && !isSensitiveHidden) {
     const lineCount = text.split(/\r?\n/).length;
     const lineUnit = language === "en" ? (lineCount === 1 ? "line" : "lines") : "行";
@@ -912,79 +900,16 @@ const ClipboardDetailPane = ({
         </div>
       </div>
     );
-  } else if (parsedLink && effectiveEnhanced) {
-    const linkPathLine = `${parsedLink.pathname}${parsedLink.hash}`;
+  } else if (isLinkCard && effectiveEnhanced) {
+    // Nothing is fetched: the card only frames the link as copied.
     preview = (
-      <div className="detail-link-stack">
-        <div className="detail-link-card">
-          <div className="detail-link-icon" aria-hidden="true">
-            {parsedLink.isMailto ? (
-              <Mail size={20} />
-            ) : parsedLink.isHttp ? (
-              <Globe size={20} />
-            ) : (
-              <Link2 size={20} />
-            )}
-          </div>
-          <div className="detail-link-body">
-            <div className="detail-link-head">
-              <span className={`link-protocol-badge${parsedLink.isSecure ? " is-secure" : ""}`}>
-                {parsedLink.isSecure ? <Lock size={10} aria-hidden="true" /> : <Globe size={10} aria-hidden="true" />}
-                <span>{parsedLink.protocol}</span>
-              </span>
-              {parsedLink.host && <strong className="detail-link-host">{parsedLink.host}</strong>}
-            </div>
-            <div className="detail-link-url-row">
-              <span className="detail-link-url-text">{parsedLink.raw}</span>
-              <button
-                type="button"
-                className="detail-link-open-btn"
-                title={linkLabels.openLink}
-                aria-label={linkLabels.openLink}
-                onClick={() => actions.open(item)}
-              >
-                <ExternalLink size={13} aria-hidden="true" />
-              </button>
-            </div>
-            {linkPathLine && (
-              <div className="detail-link-path" title={linkPathLine}>{linkPathLine}</div>
-            )}
-          </div>
-        </div>
-        {parsedLink.params.length > 0 && (
-          <div className="detail-link-params">
-            <div className="detail-link-params-head">
-              <span>{linkLabels.paramsTitle}</span>
-              <span className="detail-link-params-badge">{parsedLink.totalParams}</span>
-            </div>
-            <div className="detail-link-params-list">
-              {parsedLink.params.map((param, idx) => {
-                const cellKey = `param:${idx}:${param.key}`;
-                const isCopied = copiedCellKey === cellKey;
-                return (
-                  <button
-                    key={cellKey}
-                    type="button"
-                    className={`detail-link-param-row${isCopied ? " is-copied" : ""}`}
-                    title={isCopied ? colorLabels.copied : `${colorLabels.copyHint}: ${param.value || param.key}`}
-                    onClick={() => copyDetailSnippet(cellKey, param.value || param.key)}
-                  >
-                    <span className="detail-link-param-key">{param.key}</span>
-                    <span className="detail-link-param-val">{param.value || "—"}</span>
-                    <span className="detail-link-param-copy" aria-hidden="true">
-                      {isCopied ? <Check size={11} /> : <Copy size={11} />}
-                    </span>
-                  </button>
-                );
-              })}
-              {parsedLink.moreParamsCount > 0 && (
-                <div className="detail-link-params-more">
-                  {linkLabels.moreParams(parsedLink.moreParamsCount)}
-                </div>
-              )}
-            </div>
-          </div>
+      <div className="detail-link-card">
+        {showSourceAppIcon && appIcon ? (
+          <img className="detail-link-app-icon" src={appIcon} alt="" />
+        ) : (
+          <span className="detail-link-icon" aria-hidden="true"><Globe size={18} /></span>
         )}
+        <span className="detail-link-url">{withUrlBreaks(readableUrl(displayText))}</span>
       </div>
     );
   } else if (originalType === "code" && effectiveEnhanced) {
