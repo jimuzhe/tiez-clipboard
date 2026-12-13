@@ -37,7 +37,7 @@ jobs:
           workspaces: src-tauri
       - name: Install frontend dependencies
         run: npm ci
-      - name: Prepare unsigned test build config
+      - name: Prepare test build config
         run: |
           node scripts/apply-app-version.mjs macos beta
           node --input-type=module -e '
@@ -47,6 +47,53 @@ jobs:
             conf.bundle.createUpdaterArtifacts = false;
             fs.writeFileSync(p, JSON.stringify(conf, null, 2) + "\n");
           '
+      # Developer ID signing + notarization, only once the Apple secrets exist.
+      # Unset secrets expand to "", which would make the bundler try to sign
+      # with an empty certificate, so export them only when present; without
+      # them the build stays ad-hoc signed as before.
+      - name: configure macOS signing
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$APPLE_CERTIFICATE" ] && [ -n "$APPLE_SIGNING_IDENTITY" ]; then
+            {
+              echo "APPLE_CERTIFICATE=$APPLE_CERTIFICATE"
+              echo "APPLE_CERTIFICATE_PASSWORD=$APPLE_CERTIFICATE_PASSWORD"
+              echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGNING_IDENTITY"
+            } >> "$GITHUB_ENV"
+            echo "macOS signing: $APPLE_SIGNING_IDENTITY"
+            # Expiry reminder: past the date, CI can no longer sign new builds
+            # (already notarized releases keep working).
+            END=$(echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12" && \
+              openssl pkcs12 -in "$RUNNER_TEMP/cert.p12" -passin env:APPLE_CERTIFICATE_PASSWORD -nokeys -clcerts 2>/dev/null \
+              | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2) || true
+            rm -f "$RUNNER_TEMP/cert.p12"
+            if [ -n "$END" ]; then
+              DAYS=$(( ( $(date -j -f "%b %e %T %Y %Z" "$END" +%s) - $(date +%s) ) / 86400 ))
+              echo "Developer ID certificate expires $END ($DAYS days left)"
+              if [ "$DAYS" -lt 30 ]; then
+                echo "::warning::Developer ID certificate expires in $DAYS days ($END). Create a new one (G2 Sub-CA) and update the APPLE_CERTIFICATE secret."
+              fi
+            fi
+            if [ -n "$APPLE_ID" ] && [ -n "$APPLE_PASSWORD" ] && [ -n "$APPLE_TEAM_ID" ]; then
+              {
+                echo "APPLE_ID=$APPLE_ID"
+                echo "APPLE_PASSWORD=$APPLE_PASSWORD"
+                echo "APPLE_TEAM_ID=$APPLE_TEAM_ID"
+              } >> "$GITHUB_ENV"
+              echo "macOS notarization: enabled"
+            else
+              echo "::warning::APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID not set; the app is signed but not notarized"
+            fi
+          else
+            echo "::warning::Apple signing secrets not set; building ad-hoc signed (users get Keychain prompts after each update)"
+          fi
+
       - name: Build macOS DMG
         run: npx tauri build --bundles dmg
       - name: Upload macOS DMG artifact
