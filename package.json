@@ -49,6 +49,7 @@
     "@tauri-apps/plugin-updater": "^2.10.1",
     "framer-motion": "^12.25.0",
     "lucide-react": "^0.562.0",
+    "prismjs": "^1.30.0",
     "qrcode.react": "^4.2.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
@@ -56,6 +57,7 @@
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.11.4",
+    "@types/prismjs": "^1.26.6",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^4.6.0",

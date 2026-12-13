@@ -18,7 +18,6 @@ describe("codeHighlight", () => {
     expect(shell.language.label).toBe("Shell");
     const kinds = shell.lines[0].map((t) => [t.kind, t.text]);
     expect(kinds).toContainEqual(["keyword", "git"]);
-    expect(kinds).toContainEqual(["keyword", "commit"]);
     expect(kinds).toContainEqual(["flag", "-m"]);
     expect(kinds).toContainEqual(["string", '"feat: desktop pins"']);
 
@@ -36,5 +35,35 @@ describe("codeHighlight", () => {
     expect(result.highlighted).toBe(false);
     expect(result.lineCount).toBe(1);
     expect(result.lines[0]).toEqual([{ kind: "plain", text: minified }]);
+  });
+
+  it("finishes on every `&` form and keeps the text intact", () => {
+    const lines = [
+      "npm run dev &",
+      "make build 2>&1 | tee build.log",
+      "cmd &>/dev/null; echo done",
+      "echo a&b",
+      "curl https://a.com/?x=1&y=2 && echo ok",
+      "docker exec api node -e 'x'; ls -1 /opt | head -35 &",
+    ];
+    for (const line of lines) {
+      const result = highlightCode(line, "run.sh");
+      expect(result.lines[0].map((t) => t.text).join("")).toBe(line);
+    }
+    const bg = highlightCode("npm run dev & echo next", "run.sh").lines[0];
+    expect(bg).toContainEqual({ kind: "keyword", text: "echo" });
+    const redirect = highlightCode("make 2>&1", "run.sh").lines[0];
+    expect(redirect.map((t) => t.text).join("")).toBe("make 2>&1");
+  });
+
+  it("cuts Prism tokens back into the original lines", () => {
+    const code = "/* a\r\n   b */\r\nconst x = 1;\r\n\r\nlet y = `t\nu`;";
+    const result = highlightCode(code, "a.js");
+    expect(result.highlighted).toBe(true);
+    const shown = result.lines.map((line) => line.map((t) => t.text).join(""));
+    expect(shown).toEqual(code.split(/\r?\n/));
+    expect(result.lines[0]).toEqual([{ kind: "comment", text: "/* a" }]);
+    expect(result.lines[1]).toEqual([{ kind: "comment", text: "   b */" }]);
+    expect(result.lines[3]).toEqual([]);
   });
 });

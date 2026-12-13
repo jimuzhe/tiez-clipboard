@@ -1,8 +1,9 @@
 /**
- * Zero-dependency lightweight syntax highlighter & language detector for
- * clipboard code snippets and text file previews. Renders token arrays (never
- * raw HTML) and skips oversized/minified input so switching entries stays instant.
+ * Language detection (ours) and syntax highlighting (Prism) for clipboard code
+ * snippets and text file previews. Renders token arrays (never raw HTML) and
+ * skips oversized/minified input so switching entries stays instant.
  */
+import Prism from "./prism";
 
 export type TokenKind =
   | "plain"
@@ -115,39 +116,6 @@ const SHELL_COMMANDS = new Set([
   "ls", "ll", "cd", "pwd", "cat", "head", "tail", "grep", "rg", "sed", "awk", "find",
   "echo", "export", "source", "sudo", "kill", "pkill", "ps", "lsof", "make", "cmake",
   "gh", "az", "aws", "gcloud", "firebase", "wrangler", "tauri", "vite", "vitest",
-]);
-
-const SQL_KEYWORDS = new Set([
-  "select", "from", "where", "insert", "into", "values", "update", "set", "delete",
-  "create", "alter", "drop", "table", "index", "view", "join", "left", "right",
-  "inner", "outer", "full", "on", "group", "by", "order", "asc", "desc", "limit",
-  "offset", "having", "as", "and", "or", "not", "in", "is", "null", "distinct",
-  "union", "all", "case", "when", "then", "else", "end", "exists", "like", "between",
-  "primary", "key", "foreign", "references", "default", "unique", "constraint",
-  "begin", "commit", "rollback", "with", "returning", "conflict", "replace",
-]);
-
-const GENERAL_KEYWORDS = new Set([
-  // JS / TS
-  "import", "export", "from", "default", "const", "let", "var", "function", "return",
-  "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "try",
-  "catch", "finally", "throw", "new", "class", "extends", "implements", "interface",
-  "type", "enum", "async", "await", "yield", "typeof", "instanceof", "in", "of",
-  "void", "null", "undefined", "true", "false", "this", "super", "as", "readonly",
-  "private", "public", "protected", "static", "abstract", "namespace", "declare",
-  // Rust
-  "fn", "pub", "mod", "use", "struct", "impl", "trait", "match", "mut", "ref",
-  "move", "loop", "where", "crate", "self", "Self", "unsafe", "extern", "dyn",
-  "Some", "None", "Ok", "Err",
-  // Python
-  "def", "elif", "lambda", "pass", "raise", "with", "yield", "global", "nonlocal",
-  "assert", "del", "and", "or", "not", "is", "True", "False",
-  // Go / C / Java
-  "package", "func", "chan", "defer", "go", "range", "select", "map", "nil",
-  "include", "define", "ifdef", "endif", "pragma", "sizeof", "typedef", "auto",
-  "final", "throws", "synchronized", "volatile", "boolean", "int", "float",
-  "double", "char", "string", "number", "bool", "u8", "u16", "u32", "u64",
-  "usize", "i32", "i64", "f32", "f64", "str", "Vec", "Option", "Result",
 ]);
 
 const langInfo = (id: CodeLangId): CodeLanguageInfo => ({
@@ -264,350 +232,77 @@ const pushToken = (tokens: CodeToken[], kind: TokenKind, text: string) => {
   }
 };
 
-const readQuoted = (line: string, start: number, quote: string): number => {
-  let i = start + 1;
-  while (i < line.length) {
-    if (line[i] === "\\" && i + 1 < line.length) {
-      i += 2;
-      continue;
-    }
-    if (line[i] === quote) {
-      return i + 1;
-    }
-    i += 1;
-  }
-  return line.length;
+const PRISM_GRAMMAR: Record<CodeLangId, string | null> = {
+  shell: "bash",
+  json: "json",
+  sql: "sql",
+  html: "markup",
+  css: "css",
+  yaml: "yaml",
+  toml: "toml",
+  rust: "rust",
+  python: "python",
+  go: "go",
+  typescript: "typescript",
+  javascript: "javascript",
+  java: "java",
+  c: "cpp",
+  markdown: null,
+  code: "clike",
 };
 
-const tokenizeShellLine = (line: string): CodeToken[] => {
-  const tokens: CodeToken[] = [];
-  let i = 0;
-  let expectingCmd = true;
+// Prism's token names (or aliases) folded into the few colours TieZ themes define.
+const KIND_BY_PRISM: Record<string, TokenKind> = {
+  comment: "comment", prolog: "comment", doctype: "comment", cdata: "comment", shebang: "comment",
+  string: "string", char: "string", "attr-value": "string", "template-string": "string", regex: "string", url: "string",
+  number: "number", constant: "number",
+  keyword: "keyword", boolean: "keyword", null: "keyword", builtin: "keyword", important: "keyword", atrule: "keyword",
+  function: "function", "function-name": "function", "class-name": "function", property: "function", "attr-name": "function", key: "function",
+  tag: "tag", variable: "tag", symbol: "tag", macro: "tag", entity: "tag", namespace: "tag", environment: "tag", "assign-left": "tag",
+  parameter: "flag",
+  punctuation: "plain", operator: "plain",
+};
+// In a shell line the command is what stands out, so Prism's `function`
+// (git, npm, docker, …) reads as a keyword there.
+const SHELL_KIND: Record<string, TokenKind> = { function: "keyword" };
 
-  while (i < line.length) {
-    const ch = line[i];
+type PrismStream = string | Prism.Token | Array<string | Prism.Token>;
 
-    // Whitespace
-    if (/\s/.test(ch)) {
-      let j = i + 1;
-      while (j < line.length && /\s/.test(line[j])) j += 1;
-      pushToken(tokens, "plain", line.slice(i, j));
-      i = j;
-      continue;
-    }
-
-    // Comment
-    if (ch === "#" && (i === 0 || /\s/.test(line[i - 1]))) {
-      pushToken(tokens, "comment", line.slice(i));
-      break;
-    }
-
-    // Prompt symbol `$`
-    if (expectingCmd && ch === "$" && (i + 1 < line.length && /\s/.test(line[i + 1]))) {
-      pushToken(tokens, "comment", "$");
-      i += 1;
-      continue;
-    }
-
-    // Strings
-    if (ch === '"' || ch === "'" || ch === "`") {
-      const end = readQuoted(line, i, ch);
-      pushToken(tokens, "string", line.slice(i, end));
-      i = end;
-      expectingCmd = false;
-      continue;
-    }
-
-    // Operators that start a new command
-    if (line.startsWith("&&", i) || line.startsWith("||", i) || ch === "|" || ch === ";") {
-      const len = (line.startsWith("&&", i) || line.startsWith("||", i)) ? 2 : 1;
-      pushToken(tokens, "keyword", line.slice(i, i + len));
-      i += len;
-      expectingCmd = true;
-      continue;
-    }
-
-    // Env variable $VAR / ${VAR}
-    if (ch === "$") {
-      const m = line.slice(i).match(/^\$(?:\{[^}]+\}|[A-Za-z_]\w*)/);
-      if (m) {
-        pushToken(tokens, "tag", m[0]);
-        i += m[0].length;
-        expectingCmd = false;
-        continue;
-      }
-    }
-
-    // Word token
-    let j = i;
-    while (j < line.length && !/[\s|;&"'`]/.test(line[j])) j += 1;
-    const word = line.slice(i, j);
-    if (expectingCmd) {
-      // Handle `FOO=bar cmd` env assignments
-      if (/^[A-Za-z_]\w*=/.test(word)) {
-        const eq = word.indexOf("=");
-        pushToken(tokens, "tag", word.slice(0, eq));
-        pushToken(tokens, "plain", "=");
-        pushToken(tokens, "string", word.slice(eq + 1));
-      } else {
-        pushToken(tokens, "keyword", word);
-        expectingCmd = false;
-      }
-    } else if (/^-{1,2}[A-Za-z0-9][\w-]*$/.test(word)) {
-      pushToken(tokens, "flag", word);
-    } else if (/^\d+(?:\.\d+)?$/.test(word)) {
-      pushToken(tokens, "number", word);
-    } else {
-      // Subcommand right after git/npm/cargo/docker/kubectl
-      const prevNonSpace = [...tokens].reverse().find((t) => t.text.trim().length > 0);
-      if (
-        prevNonSpace?.kind === "keyword" &&
-        /^(?:git|npm|pnpm|yarn|cargo|docker|kubectl|brew|gh|uv)$/i.test(prevNonSpace.text) &&
-        /^[a-z][\w-]*$/i.test(word)
-      ) {
-        pushToken(tokens, "keyword", word);
-      } else {
-        pushToken(tokens, "plain", word);
-      }
-    }
-    i = j;
+const tokenKind = (token: Prism.Token, inherited: TokenKind, shell: boolean): TokenKind => {
+  const aliases = Array.isArray(token.alias) ? token.alias : token.alias ? [token.alias] : [];
+  for (const name of [token.type, ...aliases]) {
+    const kind = (shell && SHELL_KIND[name]) || KIND_BY_PRISM[name];
+    if (kind) return kind;
   }
-
-  return tokens;
+  return inherited;
 };
 
-const tokenizeJsonLine = (line: string): CodeToken[] => {
-  const tokens: CodeToken[] = [];
-  let i = 0;
-  while (i < line.length) {
-    const ch = line[i];
-    if (ch === '"') {
-      const end = readQuoted(line, i, '"');
-      const rest = line.slice(end);
-      const isKey = /^\s*:/.test(rest);
-      pushToken(tokens, isKey ? "function" : "string", line.slice(i, end));
-      i = end;
-      continue;
-    }
-    const num = line.slice(i).match(/^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/);
-    if (num && (i === 0 || !/[A-Za-z0-9_]/.test(line[i - 1]))) {
-      pushToken(tokens, "number", num[0]);
-      i += num[0].length;
-      continue;
-    }
-    const kw = line.slice(i).match(/^(?:true|false|null)\b/);
-    if (kw && (i === 0 || !/[A-Za-z0-9_]/.test(line[i - 1]))) {
-      pushToken(tokens, "keyword", kw[0]);
-      i += kw[0].length;
-      continue;
-    }
-    pushToken(tokens, "plain", ch);
-    i += 1;
+const flatten = (stream: PrismStream, kind: TokenKind, shell: boolean, out: CodeToken[]) => {
+  if (typeof stream === "string") {
+    out.push({ kind, text: stream });
+  } else if (Array.isArray(stream)) {
+    for (const part of stream) flatten(part, kind, shell, out);
+  } else {
+    flatten(stream.content as PrismStream, tokenKind(stream, kind, shell), shell, out);
   }
-  return tokens;
 };
 
-const tokenizeHtmlLine = (line: string): CodeToken[] => {
-  const tokens: CodeToken[] = [];
-  let i = 0;
-  while (i < line.length) {
-    if (line.startsWith("<!--", i)) {
-      const end = line.indexOf("-->", i + 4);
-      const sliceEnd = end >= 0 ? end + 3 : line.length;
-      pushToken(tokens, "comment", line.slice(i, sliceEnd));
-      i = sliceEnd;
-      continue;
-    }
-    if (line[i] === "<") {
-      const tagMatch = line.slice(i).match(/^<\/?[A-Za-z][\w:-]*/);
-      if (tagMatch) {
-        pushToken(tokens, "tag", tagMatch[0]);
-        i += tagMatch[0].length;
-        // Scan attributes until `>`
-        while (i < line.length && line[i] !== ">") {
-          const ch = line[i];
-          if (ch === '"' || ch === "'") {
-            const end = readQuoted(line, i, ch);
-            pushToken(tokens, "string", line.slice(i, end));
-            i = end;
-            continue;
-          }
-          const attr = line.slice(i).match(/^[A-Za-z_:][\w:.-]*(?=\s*=)/);
-          if (attr) {
-            pushToken(tokens, "function", attr[0]);
-            i += attr[0].length;
-            continue;
-          }
-          if (line.startsWith("/>", i)) {
-            pushToken(tokens, "tag", "/>");
-            i += 2;
-            break;
-          }
-          pushToken(tokens, "plain", ch);
-          i += 1;
-        }
-        if (i < line.length && line[i] === ">") {
-          pushToken(tokens, "tag", ">");
-          i += 1;
-        }
-        continue;
-      }
-    }
-    pushToken(tokens, "plain", line[i]);
-    i += 1;
+// Tokenizes the whole snippet at once (block comments and strings can span
+// lines), then cuts the tokens back into the original lines.
+const tokenizeLines = (code: string, grammarId: string, shell: boolean): CodeToken[][] => {
+  const grammar = Prism.languages[grammarId];
+  const pieces: CodeToken[] = [];
+  flatten(Prism.tokenize(code, grammar), "plain", shell, pieces);
+
+  const lines: CodeToken[][] = [[]];
+  for (const piece of pieces) {
+    const parts = piece.text.split("\n");
+    parts.forEach((part, idx) => {
+      if (idx > 0) lines.push([]);
+      pushToken(lines[lines.length - 1], piece.kind, part);
+    });
   }
-  return tokens;
-};
-
-const tokenizeGeneralLine = (
-  line: string,
-  lang: CodeLangId,
-  state: { inBlockComment: boolean }
-): CodeToken[] => {
-  const tokens: CodeToken[] = [];
-  const isSql = lang === "sql";
-  const isCss = lang === "css";
-  const usesHashComment = lang === "python" || lang === "yaml" || lang === "toml";
-  let i = 0;
-
-  while (i < line.length) {
-    if (state.inBlockComment) {
-      const end = line.indexOf("*/", i);
-      if (end >= 0) {
-        pushToken(tokens, "comment", line.slice(i, end + 2));
-        i = end + 2;
-        state.inBlockComment = false;
-      } else {
-        pushToken(tokens, "comment", line.slice(i));
-        break;
-      }
-      continue;
-    }
-
-    const ch = line[i];
-
-    // Line comments
-    if (!isSql && line.startsWith("//", i)) {
-      pushToken(tokens, "comment", line.slice(i));
-      break;
-    }
-    if (isSql && line.startsWith("--", i)) {
-      pushToken(tokens, "comment", line.slice(i));
-      break;
-    }
-    if (usesHashComment && ch === "#") {
-      pushToken(tokens, "comment", line.slice(i));
-      break;
-    }
-
-    // Block comment start
-    if (line.startsWith("/*", i)) {
-      const end = line.indexOf("*/", i + 2);
-      if (end >= 0) {
-        pushToken(tokens, "comment", line.slice(i, end + 2));
-        i = end + 2;
-      } else {
-        pushToken(tokens, "comment", line.slice(i));
-        state.inBlockComment = true;
-        break;
-      }
-      continue;
-    }
-
-    // Strings
-    if (ch === '"' || ch === "'" || ch === "`") {
-      const end = readQuoted(line, i, ch);
-      pushToken(tokens, "string", line.slice(i, end));
-      i = end;
-      continue;
-    }
-
-    // CSS custom properties / at-rules / hex colors
-    if (isCss) {
-      const atRule = line.slice(i).match(/^@[a-z-]+/i);
-      if (atRule) {
-        pushToken(tokens, "keyword", atRule[0]);
-        i += atRule[0].length;
-        continue;
-      }
-      const cssVar = line.slice(i).match(/^--[a-zA-Z0-9_-]+/);
-      if (cssVar) {
-        pushToken(tokens, "function", cssVar[0]);
-        i += cssVar[0].length;
-        continue;
-      }
-      const hex = line.slice(i).match(/^#[0-9a-fA-F]{3,8}\b/);
-      if (hex) {
-        pushToken(tokens, "number", hex[0]);
-        i += hex[0].length;
-        continue;
-      }
-    }
-
-    // Decorators / annotations / C preprocessor
-    if ((ch === "@" || (lang === "c" && ch === "#")) && /[A-Za-z_]/.test(line[i + 1] ?? "")) {
-      const m = line.slice(i).match(/^[@#][A-Za-z_]\w*/);
-      if (m) {
-        pushToken(tokens, "tag", m[0]);
-        i += m[0].length;
-        continue;
-      }
-    }
-
-    // TOML section headers `[table]`
-    if (lang === "toml" && i === 0 && /^\s*\[[\w.-]+\]\s*$/.test(line)) {
-      pushToken(tokens, "tag", line);
-      break;
-    }
-
-    // Numbers
-    if (/\d/.test(ch) && (i === 0 || !/[A-Za-z0-9_]/.test(line[i - 1]))) {
-      const num = line.slice(i).match(/^(?:0x[0-9a-fA-F_]+|\d[\d_]*(?:\.[\d_]+)?(?:[eE][+-]?\d+)?(?:px|rem|em|%|ms|s|deg|vh|vw)?)/);
-      if (num) {
-        pushToken(tokens, "number", num[0]);
-        i += num[0].length;
-        continue;
-      }
-    }
-
-    // Identifiers / keywords / function calls / YAML/CSS keys
-    if (/[A-Za-z_$]/.test(ch)) {
-      let j = i + 1;
-      while (j < line.length && /[A-Za-z0-9_$-]/.test(line[j])) {
-        // Only allow hyphen inside CSS/YAML identifiers
-        if (line[j] === "-" && !isCss && lang !== "yaml" && lang !== "toml") break;
-        j += 1;
-      }
-      const word = line.slice(i, j);
-      const after = line.slice(j);
-
-      if (lang === "rust" && after.startsWith("!")) {
-        pushToken(tokens, "tag", `${word}!`);
-        i = j + 1;
-        continue;
-      }
-      if (isSql && SQL_KEYWORDS.has(word.toLowerCase())) {
-        pushToken(tokens, "keyword", word);
-      } else if (!isSql && !isCss && (lang === "yaml" || lang === "toml") && /^\s*[:=]/.test(after)) {
-        pushToken(tokens, "function", word);
-      } else if (isCss && /^\s*:/.test(after) && !/^\s*::/.test(after)) {
-        pushToken(tokens, "function", word);
-      } else if (!isCss && GENERAL_KEYWORDS.has(word)) {
-        pushToken(tokens, "keyword", word);
-      } else if (/^\s*\(/.test(after)) {
-        pushToken(tokens, "function", word);
-      } else {
-        pushToken(tokens, "plain", word);
-      }
-      i = j;
-      continue;
-    }
-
-    pushToken(tokens, "plain", ch);
-    i += 1;
-  }
-
-  return tokens;
+  return lines;
 };
 
 export const highlightCode = (code: string, filePath?: string): HighlightedResult => {
@@ -620,7 +315,7 @@ export const highlightCode = (code: string, filePath?: string): HighlightedResul
     lineCount > MAX_HIGHLIGHT_LINES ||
     rawLines.some((line) => line.length > MAX_SINGLE_LINE_CHARS);
 
-  if (tooLarge || language.id === "markdown") {
+  if (tooLarge || !PRISM_GRAMMAR[language.id]) {
     return {
       language,
       lines: rawLines.map((line) => [{ kind: "plain", text: line }]),
@@ -629,14 +324,10 @@ export const highlightCode = (code: string, filePath?: string): HighlightedResul
     };
   }
 
-  const state = { inBlockComment: false };
-  const lines = rawLines.map((line) => {
-    if (!line) return [];
-    if (language.id === "shell") return tokenizeShellLine(line);
-    if (language.id === "json") return tokenizeJsonLine(line);
-    if (language.id === "html") return tokenizeHtmlLine(line);
-    return tokenizeGeneralLine(line, language.id, state);
-  });
+  const grammarId = PRISM_GRAMMAR[language.id];
+  const lines = grammarId && Prism.languages[grammarId]
+    ? tokenizeLines(code.replace(/\r\n/g, "\n"), grammarId, language.id === "shell")
+    : rawLines.map((line) => (line ? [{ kind: "plain" as const, text: line }] : []));
 
   return {
     language,
