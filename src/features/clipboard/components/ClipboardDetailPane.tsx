@@ -588,12 +588,30 @@ const ClipboardDetailPane = ({
     [item, originalType, parsedColor, text]
   );
 
+  // A link opens in the app chosen in 打开方式, else the default browser; its
+  // card shows that app's icon, not the app the link was copied from.
+  const isLinkType = originalType === "url" || originalType === "link";
+  const [linkOpenerIcon, setLinkOpenerIcon] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isLinkType) return;
+    let alive = true;
+    invoke<string | null>("get_link_opener_path")
+      .then((path) => (path ? getSourceAppIcon(path) : null))
+      .then((icon) => {
+        if (alive) setLinkOpenerIcon(icon);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [isLinkType]);
+
   if (!item) {
     return <div className="detail-empty">{t("detail_empty")}</div>;
   }
 
   const locale = localeFor(language);
-  const isLinkCard = (originalType === "url" || originalType === "link") && !text.includes("\n");
+  const isLinkCard = isLinkType && !text.includes("\n");
   const supportsEnhancedPreview = !isSensitiveHidden && (
     item.content_type === "file" ||
     !!parsedColor ||
@@ -904,8 +922,8 @@ const ClipboardDetailPane = ({
     // Nothing is fetched: the card only frames the link as copied.
     preview = (
       <div className="detail-link-card">
-        {showSourceAppIcon && appIcon ? (
-          <img className="detail-link-app-icon" src={appIcon} alt="" />
+        {linkOpenerIcon ? (
+          <img className="detail-link-app-icon" src={linkOpenerIcon} alt="" />
         ) : (
           <span className="detail-link-icon" aria-hidden="true"><Globe size={18} /></span>
         )}

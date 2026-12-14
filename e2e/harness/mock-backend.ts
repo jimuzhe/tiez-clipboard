@@ -114,7 +114,14 @@ let nextId = 200000;
 
 type Args = Record<string, any>;
 
+// The browser links open in; only it has an icon here, so source icons stay off.
+const LINK_OPENER = '/Applications/Safari.app';
+const LINK_OPENER_ICON = 'data:image/svg+xml,' + encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" fill="#1e90ff"/><path d="M16 5l4 11-4 11-4-11z" fill="#fff"/></svg>');
+
 export const backendCommands: Record<string, (args: Args) => unknown> = {
+  get_link_opener_path: () => LINK_OPENER,
+  get_executable_icon: ({ executablePath }) => (executablePath === LINK_OPENER ? LINK_OPENER_ICON : null),
   get_settings: () => ({ ...settings }),
   save_setting: ({ key, value }) => { settings[key] = String(value); return null; },
 

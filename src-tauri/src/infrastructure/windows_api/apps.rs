@@ -313,6 +313,32 @@ pub fn get_system_default_app(content_type: String) -> AppResult<String> {
 
 use std::os::windows::ffi::OsStrExt;
 
+/// The program Windows opens http links with (the default browser), as a path.
+pub fn default_browser_path() -> Option<String> {
+    let protocol: Vec<u16> = OsStr::new("http")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut buffer = [0u16; 1024];
+    let mut size = buffer.len() as u32;
+    let res = unsafe {
+        AssocQueryStringW(
+            ASSOCF_VERIFY,
+            ASSOCSTR_EXECUTABLE,
+            PCWSTR(protocol.as_ptr()),
+            PCWSTR::null(),
+            Some(PWSTR(buffer.as_mut_ptr())),
+            &mut size,
+        )
+    };
+    if !res.is_ok() {
+        return None;
+    }
+    let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+    let path = String::from_utf16_lossy(&buffer[..len]);
+    (!path.trim().is_empty()).then_some(path)
+}
+
 pub fn get_executable_icon(executable_path: String) -> AppResult<Option<String>> {
     let cache_key = normalize_icon_cache_key(&executable_path);
     if cache_key.is_empty() {

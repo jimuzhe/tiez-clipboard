@@ -199,6 +199,32 @@ pub async fn get_associated_apps(
     }
 }
 
+/// The app links open with: the one chosen in 打开方式, else the default
+/// browser. Its path, so the link preview can show its icon.
+#[tauri::command]
+pub fn get_link_opener_path(state: State<'_, crate::database::DbState>) -> Option<String> {
+    use crate::infrastructure::repository::settings_repo::SettingsRepository;
+    let chosen = state
+        .settings_repo
+        .get("app.url")
+        .ok()
+        .flatten()
+        .filter(|path: &String| !path.trim().is_empty());
+    if chosen.is_some() {
+        return chosen;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        return crate::infrastructure::windows_api::apps::default_browser_path();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return crate::infrastructure::macos_api::apps::default_browser_path();
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
 #[tauri::command]
 pub fn get_executable_icon(executable_path: String) -> AppResult<Option<String>> {
     #[cfg(target_os = "windows")]

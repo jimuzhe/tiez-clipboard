@@ -59,6 +59,16 @@ pub fn get_system_default_app(ext: &str) -> String {
     })
 }
 
+/// The app macOS opens web links with (the default browser), as a path.
+pub fn default_browser_path() -> Option<String> {
+    autoreleasepool(|_| {
+        sample_url(WEB_LINK)
+            .and_then(|url| NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&url))
+            .and_then(|app| url_path(&app))
+            .map(|app| app.to_string_lossy().into_owned())
+    })
+}
+
 /// The apps macOS offers for `ext` files (or, for WEB_LINK, links), the
 /// default one first, as in Finder's Open With.
 pub fn get_associated_apps(ext: &str) -> Vec<Value> {
@@ -486,6 +496,14 @@ mod tests {
 
     fn paths(apps: &[Value]) -> Vec<String> {
         apps.iter().filter_map(|app| app["path"].as_str().map(str::to_string)).collect()
+    }
+
+    #[test]
+    fn default_browser_is_the_first_app_offered_for_links() {
+        let browser = default_browser_path().expect("a default browser");
+        assert!(browser.ends_with(".app"), "{browser}");
+        assert_eq!(paths(&get_associated_apps(WEB_LINK)).first(), Some(&browser));
+        assert!(get_executable_icon(browser).unwrap().is_some());
     }
 
     #[test]
