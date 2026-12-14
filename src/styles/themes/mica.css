@@ -2,7 +2,7 @@
 :root.theme-mica,
 body.theme-mica {
   background-color: transparent;
-  --bg-window: rgba(248, 248, 248, calc(0.94 * var(--surface-opacity-scale)));
+  --bg-window: rgba(243, 243, 243, calc(0.78 * var(--surface-opacity-scale)));
   --bg-content: transparent;
   --bg-toolbar: transparent;
   --bg-panel: rgba(255, 255, 255, 0.62);
@@ -12,7 +12,7 @@ body.theme-mica {
 
   --text-primary: #1a1a1a;
   --text-secondary: #5d5d5d;
-  --text-muted: #707070;
+  --text-muted: #6b6b6b;
 
   --accent-color: #0078d4;
   --accent-color-rgb: 0, 120, 212;
@@ -26,7 +26,7 @@ body.theme-mica {
   --shadow-lg: 0 20px 48px rgba(15, 23, 42, 0.12);
   --shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.52);
 
-  --shell-background: rgba(248, 248, 248, calc(0.94 * var(--surface-opacity-scale)));
+  --shell-background: rgba(243, 243, 243, calc(0.78 * var(--surface-opacity-scale)));
   --shell-border: 1px solid rgba(0, 0, 0, 0.08);
   --shell-shadow: 0 12px 30px rgba(0, 0, 0, 0.1);
   --shell-radius: 8px;
@@ -72,7 +72,9 @@ body.theme-mica {
   --card-selected-shadow: none;
   --card-selected-outline: 2px solid var(--card-selected-border-color);
 
-  --layout-item-background: rgba(255, 255, 255, 0.72);
+  /* Rows sit on the system Mica: a light wash, not a white sheet, so the
+     backdrop still reads through (Fluent's card fill is about half white). */
+  --layout-item-background: rgba(255, 255, 255, 0.5);
   --layout-item-margin-bottom: 6px;
 
   --panel-border: 1px solid rgba(0, 0, 0, 0.08);
