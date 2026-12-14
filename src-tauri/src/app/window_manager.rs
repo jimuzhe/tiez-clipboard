@@ -310,17 +310,16 @@ pub fn apply_windows_window_material(window: &WebviewWindow, theme: &str, is_dar
         let _ = window_vibrancy::clear_mica(window);
     }
 
-    let glass = matches!(theme, "acrylic" | "mica");
+    // Only 磨砂 is glass. The 系统 theme ("mica") is a solid window with no
+    // system material: it costs nothing to composite and keeps ClearType.
+    let glass = theme == "acrylic";
     // A neutral tint softens the backdrop without obscuring its colours.
     let tint = if is_dark { (28, 28, 30, 96) } else { (246, 246, 248, 80) };
     let applied: Result<(), String> = match theme {
-        "mica" if build >= 22000 => {
-            window_vibrancy::apply_mica(window, Some(is_dark)).map_err(|error| error.to_string())
-        }
         // The clipboard mostly sits unfocused over other apps; see
         // apply_composition_acrylic for why 22H2+ needs its own path.
         "acrylic" if build >= 22523 => apply_composition_acrylic(window, tint),
-        "acrylic" | "mica" if build >= 17763 => {
+        "acrylic" if build >= 17763 => {
             window_vibrancy::apply_acrylic(window, Some(tint)).map_err(|error| error.to_string())
         }
         _ => {
@@ -330,7 +329,7 @@ pub fn apply_windows_window_material(window: &WebviewWindow, theme: &str, is_dar
             // Windows. Sakura's shell and installed themes may be translucent.
             let opaque_shell = matches!(
                 theme,
-                "macos" | "retro" | "sticky-note" | "paper" | "terminal" | "receipt" | "ink"
+                "mica" | "macos" | "retro" | "sticky-note" | "paper" | "terminal" | "receipt" | "ink"
             );
             if glass || opaque_shell {
                 let _ = window.set_background_color(Some(if is_dark {

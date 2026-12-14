@@ -74,7 +74,6 @@ interface UseSettingsPostInitOptions {
   setSilentStart: (val: boolean) => void;
   setFollowMouse: (val: boolean) => void;
   setShowAppBorder: (val: boolean) => void;
-  setMicaEffect: (val: boolean) => void;
   setRegistryWinVEnabled: (val: boolean) => void;
   setPasteMethod: (val: string) => void;
   setShowSourceAppIcon: (val: boolean) => void;
@@ -170,7 +169,6 @@ export const useSettingsPostInit = ({
   setSilentStart,
   setFollowMouse,
   setShowAppBorder,
-  setMicaEffect,
   setRegistryWinVEnabled,
   setPasteMethod,
   setShowSourceAppIcon,
@@ -357,7 +355,6 @@ export const useSettingsPostInit = ({
     setSilentStart(settings["app.silent_start"] !== "false");
     setFollowMouse(settings["app.follow_mouse"] === "true");
     setShowAppBorder(settings["app.show_app_border"] === "true");
-    setMicaEffect(settings["app.mica_effect"] === "true");
     setRegistryWinVEnabled(settings["app.use_win_v_shortcut"] === "true");
     setPasteMethod(settings["app.paste_method"] || "auto");
     setShowSourceAppIcon(settings["app.show_source_app_icon"] !== "false");
@@ -567,7 +564,6 @@ export const useSettingsPostInit = ({
     setSilentStart,
     setFollowMouse,
     setShowAppBorder,
-    setMicaEffect,
     setRegistryWinVEnabled,
     setPasteMethod,
     setShowSourceAppIcon,
