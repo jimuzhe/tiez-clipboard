@@ -142,6 +142,8 @@ export interface AppState {
   setFollowMouse: StateSetter<boolean>;
   showAppBorder: boolean;
   setShowAppBorder: StateSetter<boolean>;
+  micaEffect: boolean;
+  setMicaEffect: StateSetter<boolean>;
   winClipboardDisabled: boolean;
   setWinClipboardDisabled: StateSetter<boolean>;
   registryWinVEnabled: boolean;

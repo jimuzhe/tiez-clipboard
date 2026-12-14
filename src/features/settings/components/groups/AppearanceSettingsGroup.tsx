@@ -13,7 +13,8 @@ import {
     supportsCustomBackground,
     supportsNativePalette,
     supportsSurfaceOpacity,
-    MACOS_THEME_ID
+    MACOS_THEME_ID,
+    WINDOWS_THEME_ID
 } from "../../../../shared/config/themes";
 import { isWindowsPlatform } from "../../../../shared/lib/platform";
 import type { Locale } from "../../../../shared/types";
@@ -48,6 +49,8 @@ interface AppearanceSettingsGroupProps {
     setLanguage: (val: Locale) => void;
     showAppBorder: boolean;
     setShowAppBorder: (val: boolean) => void;
+    micaEffect: boolean;
+    setMicaEffect: (val: boolean) => void;
     showSourceAppIcon: boolean;
     setShowSourceAppIcon: (val: boolean) => void;
     hideUnselectedItemActions: boolean;
@@ -90,6 +93,8 @@ const AppearanceSettingsGroup = ({
     setLanguage,
     showAppBorder,
     setShowAppBorder,
+    micaEffect,
+    setMicaEffect,
     showSourceAppIcon,
     setShowSourceAppIcon,
     hideUnselectedItemActions,
@@ -275,6 +280,24 @@ const AppearanceSettingsGroup = ({
                         </>
                     )}
                 </div>
+
+                {/* Only Windows 11 has Mica (platform-win11 is set in main.tsx). */}
+                {normalizeThemeId(theme) === WINDOWS_THEME_ID &&
+                    document.documentElement.classList.contains("platform-win11") && (
+                    <div className="setting-item">
+                        <div className="item-label-group">
+                            <span className="item-label">{t('mica_effect')}</span>
+                        </div>
+                        <SettingSwitch
+                            checked={micaEffect}
+                            onChange={(e) => {
+                                const val = e.target.checked;
+                                setMicaEffect(val);
+                                saveAppSetting('mica_effect', String(val));
+                            }}
+                        />
+                    </div>
+                )}
 
                 {supportsNativePalette(theme) && (
                     <div className="setting-item">

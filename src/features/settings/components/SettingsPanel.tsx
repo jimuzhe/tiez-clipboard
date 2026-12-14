@@ -61,6 +61,8 @@ interface SettingsPanelProps {
     colorMode: string;
     showAppBorder: boolean;
     setShowAppBorder: (val: boolean) => void;
+    micaEffect: boolean;
+    setMicaEffect: (val: boolean) => void;
     showSourceAppIcon: boolean;
     setShowSourceAppIcon: (val: boolean) => void;
     hideUnselectedItemActions: boolean;
@@ -326,7 +328,7 @@ const NAV_GROUPS: { labelKey: string; ids: string[] }[] = [
 
 const SettingsPanel = (props: SettingsPanelProps) => {
     const {
-        t, theme, nativePalette, nativeCustomColor, setNativePalette, language, colorMode, showAppBorder, setShowAppBorder, showSourceAppIcon, setShowSourceAppIcon, hideUnselectedItemActions, setHideUnselectedItemActions,
+        t, theme, nativePalette, nativeCustomColor, setNativePalette, language, colorMode, showAppBorder, setShowAppBorder, micaEffect, setMicaEffect, showSourceAppIcon, setShowSourceAppIcon, hideUnselectedItemActions, setHideUnselectedItemActions,
         collapsedGroups, settingsSubpage, autoStart, elevatedAutostart, silentStart, persistent, persistentLimitEnabled, persistentLimit, deduplicate, captureFiles, captureRichText, richTextSnapshotPreview, deleteAfterPaste, moveToTopAfterPaste, clickCopyOnly, clickPasteMode, pasteMethod, setPasteMethod, registryWinVEnabled, setRegistryWinVEnabled,
         sequentialMode, sequentialHotkey, isRecordingSequential,
         plainPasteHotkey, isRecordingPlain, searchHotkey, isRecordingSearch, quickPasteModifier, setQuickPasteModifier,
@@ -693,6 +695,8 @@ const SettingsPanel = (props: SettingsPanelProps) => {
                     setLanguage={setLanguage}
                     showAppBorder={showAppBorder}
                     setShowAppBorder={setShowAppBorder}
+                    micaEffect={micaEffect}
+                    setMicaEffect={setMicaEffect}
                     showSourceAppIcon={showSourceAppIcon}
                     setShowSourceAppIcon={setShowSourceAppIcon}
                     hideUnselectedItemActions={hideUnselectedItemActions}

@@ -54,6 +54,17 @@ if (isMacPlatform && isTauriRuntime()) {
     .catch(() => {});
 }
 
+// Mica exists from Windows 11 on; the 系统 theme offers its switch only there.
+if (!isMacPlatform && isTauriRuntime()) {
+  invoke<{ is_windows_11: boolean }>("get_platform_info")
+    .then(({ is_windows_11 }) => {
+      if (!is_windows_11) return;
+      document.documentElement.classList.add("platform-win11");
+      document.body.classList.add("platform-win11");
+    })
+    .catch(() => {});
+}
+
 const root = ReactDOM.createRoot(document.getElementById("root") as HTMLElement);
 root.render(
   <React.StrictMode>

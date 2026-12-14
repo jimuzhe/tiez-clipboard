@@ -110,3 +110,12 @@ html.platform-macos body.theme-macos:is(.native-palette-sakura, .native-palette-
   --native-button: var(--native-palette-dark-button, rgba(232, 112, 136, 0.09));
   --native-filled-text: var(--native-palette-dark-filled-text, #30121b);
 }
+
+/* 「Mica 效果」 with a palette: keep the palette's tint, thin enough for the
+   system Mica to show through (themes/mica.css). */
+:root body.mica-effect.theme-mica:is(.native-palette-sakura, .native-palette-color) {
+  --bg-window: rgba(var(--native-window), 0.35);
+  --shell-background: var(--bg-window);
+  --layout-item-background: rgba(var(--native-panel), 0.5);
+}
+

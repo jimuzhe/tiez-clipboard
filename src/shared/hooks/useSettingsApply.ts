@@ -19,6 +19,7 @@ interface UseSettingsApplyOptions {
   clipboardTagFontSize: number;
   surfaceOpacity: number;
   showAppBorder: boolean;
+  micaEffect: boolean;
 }
 
 export const useSettingsApply = ({
@@ -33,8 +34,17 @@ export const useSettingsApply = ({
   clipboardItemFontSize,
   clipboardTagFontSize,
   surfaceOpacity,
-  showAppBorder
+  showAppBorder,
+  micaEffect
 }: UseSettingsApplyOptions) => {
+  // Windows 11 only (platform-win11, main.tsx): the 系统 theme's shell turns
+  // see-through so the system Mica under the window shows (themes/mica.css).
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    document.documentElement.classList.toggle("mica-effect", micaEffect);
+    document.body.classList.toggle("mica-effect", micaEffect);
+  }, [micaEffect, settingsLoaded]);
+
   useEffect(() => {
     if (!settingsLoaded) return;
 

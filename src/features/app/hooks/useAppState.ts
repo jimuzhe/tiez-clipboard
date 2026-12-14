@@ -82,6 +82,7 @@ export const useAppState = (): AppState => {
   const [silentStart, setSilentStart] = useState(true);
   const [followMouse, setFollowMouse] = useState(false);
   const [showAppBorder, setShowAppBorder] = useState(false);
+  const [micaEffect, setMicaEffect] = useState(false);
   const [winClipboardDisabled, setWinClipboardDisabled] = useState(false);
   const [registryWinVEnabled, setRegistryWinVEnabled] = useState(false);
   const [pasteMethod, setPasteMethod] = useState("auto");
@@ -286,6 +287,8 @@ export const useAppState = (): AppState => {
     setFollowMouse,
     showAppBorder,
     setShowAppBorder,
+    micaEffect,
+    setMicaEffect,
     winClipboardDisabled,
     setWinClipboardDisabled,
     registryWinVEnabled,

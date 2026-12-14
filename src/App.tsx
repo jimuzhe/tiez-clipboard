@@ -251,6 +251,8 @@ const App = () => {
     setFollowMouse,
     showAppBorder,
     setShowAppBorder,
+    micaEffect,
+    setMicaEffect,
     setRegistryWinVEnabled,
     setPasteMethod,
     setWinClipboardDisabled,
@@ -669,6 +671,7 @@ const App = () => {
     setSilentStart,
     setFollowMouse,
     setShowAppBorder,
+    setMicaEffect,
     setRegistryWinVEnabled,
     setPasteMethod,
     setShowSourceAppIcon,
@@ -863,7 +866,8 @@ const App = () => {
     clipboardItemFontSize,
     clipboardTagFontSize,
     surfaceOpacity,
-    showAppBorder
+    showAppBorder,
+    micaEffect
   });
 
   // Pre-warm compact preview window only where warmup is safe.
