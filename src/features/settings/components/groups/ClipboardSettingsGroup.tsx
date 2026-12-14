@@ -245,7 +245,6 @@ const ClipboardSettingsGroup = (props: ClipboardSettingsGroupProps) => {
                             <div className="setting-item is-child">
                                 <props.LabelWithHint
                                     label={props.t('persistent_limit_enabled')}
-                                    hint={props.t('persistent_limit_enabled_hint')}
                                     hintKey="persistent_limit_enabled"
                                 />
                                 <label className="switch">
@@ -317,7 +316,6 @@ const ClipboardSettingsGroup = (props: ClipboardSettingsGroupProps) => {
                     <div className="setting-item">
                         <div className="item-label-group">
                             <span className="item-label">{props.t('capture_files')}</span>
-                            <span className="hint">{props.t('capture_files_hint')}</span>
                         </div>
                         <label className="switch">
                             <input
@@ -644,7 +642,6 @@ const ClipboardSettingsGroup = (props: ClipboardSettingsGroupProps) => {
                     <div className="setting-item">
                         <props.LabelWithHint
                             label={props.t('move_to_top_after_paste')}
-                            hint={props.t('move_to_top_after_paste_hint')}
                             hintKey="move_to_top_after_paste"
                         />
                         <label className="switch">
@@ -830,7 +827,6 @@ const ClipboardSettingsGroup = (props: ClipboardSettingsGroupProps) => {
                             </button>
                             <props.LabelWithHint
                                 label={props.t('privacy_protection_kinds')}
-                                hint={props.t('privacy_protection_kinds_hint')}
                                 hintKey="privacy_protection_kinds"
                             />
                         </div>

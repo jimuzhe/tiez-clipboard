@@ -379,7 +379,6 @@ const AppearanceSettingsGroup = ({
                     <div className="setting-item">
                         <LabelWithHint
                             label={t('show_app_border')}
-                            hint={t('show_app_border_hint')}
                             hintKey="show_app_border"
                         />
                         <SettingSwitch
@@ -412,7 +411,6 @@ const AppearanceSettingsGroup = ({
                 <div className="setting-item">
                     <LabelWithHint
                         label={t('hide_unselected_item_actions')}
-                        hint={t('hide_unselected_item_actions_hint')}
                         hintKey="hide_unselected_item_actions"
                     />
                     <SettingSwitch
@@ -496,7 +494,6 @@ const AppearanceSettingsGroup = ({
                 <div className="setting-item">
                     <LabelWithHint
                         label={t('clipboard_item_font_size')}
-                        hint={t('clipboard_item_font_size_hint')}
                         hintKey="clipboard_item_font_size"
                     />
                     <SettingRange
@@ -517,7 +514,6 @@ const AppearanceSettingsGroup = ({
                 <div className="setting-item">
                     <LabelWithHint
                         label={t('clipboard_tag_font_size')}
-                        hint={t('clipboard_tag_font_size_hint')}
                         hintKey="clipboard_tag_font_size"
                     />
                     <SettingRange

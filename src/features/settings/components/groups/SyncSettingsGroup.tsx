@@ -123,7 +123,6 @@ const SyncSettingsGroup = ({
                         <div className="setting-item is-child">
                             <LabelWithHint
                                 label={t('mqtt_notification_enabled')}
-                                hint={t('mqtt_notification_enabled_hint')}
                                 hintKey="mqtt_notification_enabled"
                             />
                             <SettingSwitch
