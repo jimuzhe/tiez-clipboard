@@ -339,6 +339,43 @@ pub fn default_browser_path() -> Option<String> {
     (!path.trim().is_empty()).then_some(path)
 }
 
+/// A program's icon at `px` pixels, from the icon resource itself (the list's
+/// 16px small icon turns blurry when shown larger). Not cached: callers keep
+/// their own copy.
+pub fn get_executable_icon_sized(executable_path: &str, px: u32) -> Option<String> {
+    let trimmed = executable_path.trim();
+    if trimmed.is_empty() || !Path::new(trimmed).is_file() {
+        return None;
+    }
+    let wide: Vec<u16> = OsStr::new(trimmed)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut icon = HICON::default();
+    // nIconSize: large size in the low word, small size in the high word.
+    let res = unsafe {
+        windows::Win32::UI::Shell::SHDefExtractIconW(
+            PCWSTR(wide.as_ptr()),
+            0,
+            0,
+            Some(&mut icon),
+            None,
+            px & 0xFFFF,
+        )
+    };
+    if !res.is_ok() || icon.0.is_null() {
+        return None;
+    }
+    let bytes = unsafe { render_icon_to_png_bytes_with_size(icon, px as i32, px as i32) };
+    let _ = unsafe { DestroyIcon(icon) };
+    bytes.ok().map(|bytes| {
+        format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        )
+    })
+}
+
 pub fn get_executable_icon(executable_path: String) -> AppResult<Option<String>> {
     let cache_key = normalize_icon_cache_key(&executable_path);
     if cache_key.is_empty() {

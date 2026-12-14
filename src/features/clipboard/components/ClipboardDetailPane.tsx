@@ -595,8 +595,7 @@ const ClipboardDetailPane = ({
   useEffect(() => {
     if (!isLinkType) return;
     let alive = true;
-    invoke<string | null>("get_link_opener_path")
-      .then((path) => (path ? getSourceAppIcon(path) : null))
+    invoke<string | null>("get_link_opener_icon")
       .then((icon) => {
         if (alive) setLinkOpenerIcon(icon);
       })

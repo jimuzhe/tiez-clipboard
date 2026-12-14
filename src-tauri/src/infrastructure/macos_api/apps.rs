@@ -312,6 +312,19 @@ fn image_to_small_data_url(image: &NSImage, px: f64) -> Option<String> {
     })
 }
 
+/// An app's icon at `px` pixels (the list uses APP_ICON_PX).
+#[cfg(target_os = "macos")]
+pub fn get_app_icon_sized(path: &str, px: f64) -> Option<String> {
+    let normalized = normalize_icon_cache_key(path);
+    if normalized.is_empty() || !Path::new(&normalized).exists() {
+        return None;
+    }
+    autoreleasepool(|_| {
+        let image = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(&normalized));
+        image_to_small_data_url(&image, px)
+    })
+}
+
 #[cfg(target_os = "macos")]
 fn get_app_icon(path: &str) -> Option<String> {
     let normalized = normalize_icon_cache_key(path);
