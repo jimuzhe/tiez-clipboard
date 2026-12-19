@@ -592,32 +592,10 @@ pub fn start_mqtt_client(app: AppHandle) {
                                             }
                                             None => continue,
                                         };
-                                        let payload_trimmed = payload_str.trim();
-                                        let final_content = if let Ok(json_val) =
-                                            serde_json::from_str::<serde_json::Value>(
-                                                payload_trimmed,
-                                            ) {
-                                            let content_fields =
-                                                ["msg", "content", "body", "text", "message"];
-                                            let mut found_content = None;
-                                            for field in content_fields {
-                                                if let Some(val) = json_val.get(field) {
-                                                    if let Some(s) = val.as_str() {
-                                                        found_content = Some(s.to_string());
-                                                        break;
-                                                    } else if val.is_number() || val.is_boolean() {
-                                                        found_content = Some(val.to_string());
-                                                        break;
-                                                    }
-                                                }
-                                            }
-                                            found_content
-                                                .unwrap_or_else(|| payload_trimmed.to_string())
-                                        } else {
-                                            payload_trimmed.to_string()
-                                        };
+                                        let (final_content, source) =
+                                            parse_incoming_payload(payload_str);
 
-                                        apply_incoming_text(&app, final_content.clone());
+                                        apply_incoming_text(&app, final_content.clone(), source);
                                         notify_incoming_message(&app, &final_content);
                                     }
                                 }
@@ -683,6 +661,27 @@ pub fn start_mqtt_client(app: AppHandle) {
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn phone_messages_are_recorded_as_phone() {
+        let (text, source) = parse_incoming_payload(r#"{"msg":"hi","sender":"mobile","timestamp":1}"#);
+        assert_eq!((text.as_str(), source), ("hi", "mobile"));
+    }
+
+    #[test]
+    fn other_messages_stay_mqtt() {
+        assert_eq!(parse_incoming_payload("  plain code 1234 "), ("plain code 1234".to_string(), "mqtt"));
+        assert_eq!(parse_incoming_payload(r#"{"text":"a"}"#), ("a".to_string(), "mqtt"));
+        // A sender can't put an arbitrary name into history.
+        assert_eq!(parse_incoming_payload(r#"{"msg":"a","sender":"Chrome"}"#).1, "mqtt");
+        assert_eq!(parse_incoming_payload(r#"{"msg":"a","sender":1}"#).1, "mqtt");
+    }
+
+    #[test]
+    fn json_without_a_text_field_is_kept_whole() {
+        assert_eq!(parse_incoming_payload(r#"{"code":7}"#).0, r#"{"code":7}"#);
+        assert_eq!(parse_incoming_payload(r#"{"msg":42}"#).0, "42");
+    }
 
     #[test]
     fn shared_topics_do_not_share_default_broker_session_ids() {
@@ -867,16 +866,45 @@ fn notify_incoming_message(app: &AppHandle, content: &str) {
     }
 }
 
+/// Source shown for messages that say they come from the TieZ phone app.
+const PHONE_SOURCE: &str = "mobile";
+/// Source shown for any other MQTT message (Shortcuts, scripts, other devices).
+const MQTT_SOURCE: &str = "mqtt";
+
+/// The text to apply and the source to record for a (decrypted) payload.
+/// JSON payloads carry the text in one of a few common fields; anything else
+/// is taken as plain text. Only `sender: "mobile"` (what the phone app sends)
+/// changes the source, so a payload can't put an arbitrary app name in history.
+fn parse_incoming_payload(payload: &str) -> (String, &'static str) {
+    let payload_trimmed = payload.trim();
+    let Ok(json_val) = serde_json::from_str::<serde_json::Value>(payload_trimmed) else {
+        return (payload_trimmed.to_string(), MQTT_SOURCE);
+    };
+    let content = ["msg", "content", "body", "text", "message"]
+        .iter()
+        .find_map(|field| match json_val.get(*field) {
+            Some(serde_json::Value::String(s)) => Some(s.clone()),
+            Some(v) if v.is_number() || v.is_boolean() => Some(v.to_string()),
+            _ => None,
+        })
+        .unwrap_or_else(|| payload_trimmed.to_string());
+    let source = match json_val.get("sender").and_then(|v| v.as_str()) {
+        Some(sender) if sender.trim().eq_ignore_ascii_case(PHONE_SOURCE) => PHONE_SOURCE,
+        _ => MQTT_SOURCE,
+    };
+    (content, source)
+}
+
 /// Incoming texts go through one worker so they reach the clipboard in the
 /// order they arrived (a blocking task each could finish out of order).
-fn apply_incoming_text(app: &AppHandle, text: String) {
-    static WORKER: OnceLock<Mutex<std::sync::mpsc::SyncSender<(AppHandle, String)>>> =
-        OnceLock::new();
+fn apply_incoming_text(app: &AppHandle, text: String, source: &'static str) {
+    type Job = (AppHandle, String, &'static str);
+    static WORKER: OnceLock<Mutex<std::sync::mpsc::SyncSender<Job>>> = OnceLock::new();
     let sender = WORKER.get_or_init(|| {
-        let (tx, rx) = std::sync::mpsc::sync_channel::<(AppHandle, String)>(64);
+        let (tx, rx) = std::sync::mpsc::sync_channel::<Job>(64);
         std::thread::spawn(move || {
-            for (app, text) in rx {
-                write_incoming_text(&app, text);
+            for (app, text, source) in rx {
+                write_incoming_text(&app, text, source);
             }
         });
         Mutex::new(tx)
@@ -884,10 +912,10 @@ fn apply_incoming_text(app: &AppHandle, text: String) {
     let _ = sender
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .try_send((app.clone(), text));
+        .try_send((app.clone(), text, source));
 }
 
-fn write_incoming_text(app: &AppHandle, text: String) {
+fn write_incoming_text(app: &AppHandle, text: String, source: &str) {
     let normalized = text.trim().replace("\r\n", "\n");
     let mut hasher = DefaultHasher::new();
     normalized.hash(&mut hasher);
@@ -908,7 +936,7 @@ fn write_incoming_text(app: &AppHandle, text: String) {
     crate::services::clipboard::process_new_entry(
         app,
         crate::services::clipboard::ClipboardData::Text(text),
-        Some("mqtt".to_string()),
+        Some(source.to_string()),
     );
 }
 

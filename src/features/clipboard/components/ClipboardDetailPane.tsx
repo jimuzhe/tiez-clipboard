@@ -48,7 +48,7 @@ import {
 } from "../../../shared/lib/fileMeta";
 import { parseStandaloneColor } from "../../../shared/lib/colorPreview";
 import { detectCodeLanguage } from "../../../shared/lib/codeHighlight";
-import { getSourceAppIcon, peekSourceAppIcon } from "../../../shared/lib/sourceAppIcon";
+import { getSourceIcon, peekSourceIcon } from "../../../shared/lib/sourceAppIcon";
 import { isTauriRuntime } from "../../../shared/lib/tauriRuntime";
 import { readableUrl } from "../../../shared/lib/readableUrl";
 import { openPinStickerWindow } from "../lib/pinStickerControls";
@@ -479,25 +479,26 @@ const ClipboardDetailPane = ({
   };
 
   const sourcePath = item?.source_app_path?.trim() || null;
+  const sourceName = item?.source_app?.trim() || null;
   useEffect(() => {
-    if (!showSourceAppIcon || !sourcePath) {
+    if (!showSourceAppIcon || (!sourcePath && !sourceName)) {
       setAppIcon(null);
       return;
     }
-    const cached = peekSourceAppIcon(sourcePath);
+    const cached = peekSourceIcon(sourceName, sourcePath);
     if (cached !== undefined) {
       setAppIcon(cached ?? null);
       return;
     }
     let alive = true;
     setAppIcon(null);
-    void getSourceAppIcon(sourcePath).then((icon) => {
+    void getSourceIcon(sourceName, sourcePath).then((icon) => {
       if (alive) setAppIcon(icon);
     });
     return () => {
       alive = false;
     };
-  }, [sourcePath, showSourceAppIcon]);
+  }, [sourceName, sourcePath, showSourceAppIcon]);
 
   const filePaths = useMemo(
     () => (item?.content_type === "file" ? item.content.split("\n").map((p) => p.trim()).filter(Boolean) : []),

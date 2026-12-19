@@ -247,6 +247,7 @@ fn main() -> AppResult<()> {
             app::commands::get_link_opener_icon,
             app::commands::get_associated_apps,
             app::commands::get_executable_icon,
+            app::commands::find_source_app_path,
             app::commands::get_file_icon,
             app::commands::open_folder,
             app::commands::open_data_folder,

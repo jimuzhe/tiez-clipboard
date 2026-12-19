@@ -83,7 +83,7 @@ const rememberFailedSnapshot = (src: string) => {
 };
 import { getRichTextSnapshotDataUrl } from "../../../shared/lib/richTextSnapshot";
 import { getFileIcon as getSystemFileIcon, peekFileIcon } from "../../../shared/lib/fileIcon";
-import { getSourceAppIcon, peekSourceAppIcon } from "../../../shared/lib/sourceAppIcon";
+import { getSourceIcon, peekSourceIcon } from "../../../shared/lib/sourceAppIcon";
 import { stripRichStorageMarkers } from "../../../shared/lib/repairHtmlFragment";
 import { registerCompactPreviewControls } from "../lib/compactPreviewControls";
 import { isAnimatedGifSrc, isSpreadsheetLikeSource, richHtmlLooksTabular } from "../lib/richPreview";
@@ -936,7 +936,7 @@ const ClipboardItem = ({
     // press here: one that began on something that then went away (the
     // search box's tag list, a menu) used to paste whatever row it ended on.
     const pressedHereRef = useRef(false);
-    const [sourceAppIcon, setSourceAppIcon] = useState<string | null>(() => peekSourceAppIcon(item.source_app_path) ?? null);
+    const [sourceAppIcon, setSourceAppIcon] = useState<string | null>(() => peekSourceIcon(item.source_app, item.source_app_path) ?? null);
     const filePaths = useMemo(
         () => item.content_type === "file" ? item.content.split('\n').filter((p) => p.trim()) : [],
         [item.content, item.content_type]
@@ -1212,8 +1212,7 @@ const ClipboardItem = ({
 
     useEffect(() => {
         let cancelled = false;
-        const sourceAppPath = item.source_app_path?.trim();
-        const cachedIcon = peekSourceAppIcon(sourceAppPath);
+        const cachedIcon = peekSourceIcon(item.source_app, item.source_app_path);
 
         if (!showSourceAppIcon) {
             setSourceAppIcon(null);
@@ -1230,13 +1229,7 @@ const ClipboardItem = ({
         }
 
         setSourceAppIcon(null);
-        if (!sourceAppPath) {
-            return () => {
-                cancelled = true;
-            };
-        }
-
-        getSourceAppIcon(sourceAppPath).then((icon) => {
+        getSourceIcon(item.source_app, item.source_app_path).then((icon) => {
             if (!cancelled) {
                 setSourceAppIcon(icon);
             }
@@ -1245,7 +1238,7 @@ const ClipboardItem = ({
         return () => {
             cancelled = true;
         };
-    }, [item.source_app_path, showSourceAppIcon]);
+    }, [item.source_app, item.source_app_path, showSourceAppIcon]);
 
     useEffect(() => {
         let cancelled = false;

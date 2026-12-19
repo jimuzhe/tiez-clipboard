@@ -244,6 +244,40 @@ pub fn get_link_opener_icon(state: State<'_, crate::database::DbState>) -> Optio
     }
 }
 
+/// The app path this device last recorded under `source_app`. Entries synced
+/// from another device carry only the app's name, so this lets them show the
+/// icon of the same app here.
+pub(crate) fn find_source_app_path_with_conn(
+    conn: &Connection,
+    source_app: &str,
+) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT source_app_path FROM clipboard_history
+         WHERE source_app = ?1 COLLATE NOCASE
+           AND source_app_path IS NOT NULL AND TRIM(source_app_path) != ''
+         ORDER BY id DESC LIMIT 1",
+        params![source_app],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
+#[tauri::command]
+pub fn find_source_app_path(
+    state: State<'_, crate::database::DbState>,
+    source_app: String,
+) -> AppResult<Option<String>> {
+    let name = source_app.trim();
+    if name.is_empty() {
+        return Ok(None);
+    }
+    let conn = state
+        .conn
+        .lock()
+        .map_err(|_| AppError::Internal("Database busy".into()))?;
+    Ok(find_source_app_path_with_conn(&conn, name)?)
+}
+
 #[tauri::command]
 pub fn get_executable_icon(executable_path: String) -> AppResult<Option<String>> {
     #[cfg(target_os = "windows")]
@@ -1365,5 +1399,32 @@ pub fn open_macos_accessibility_settings() -> AppResult<()> {
     #[cfg(not(target_os = "macos"))]
     {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod source_app_path_tests {
+    use super::find_source_app_path_with_conn;
+    use rusqlite::Connection;
+
+    #[test]
+    fn finds_latest_recorded_path_for_app_name() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE clipboard_history (id INTEGER PRIMARY KEY, source_app TEXT, source_app_path TEXT);
+             INSERT INTO clipboard_history (source_app, source_app_path) VALUES
+               ('Google Chrome', '/Applications/Old Chrome.app'),
+               ('Google Chrome', '/Applications/Google Chrome.app'),
+               ('Google Chrome', NULL),
+               ('Notes', '  '),
+               ('chrome.exe', 'C:\\Chrome\\chrome.exe');",
+        )
+        .unwrap();
+
+        let find = |name: &str| find_source_app_path_with_conn(&conn, name).unwrap();
+        assert_eq!(find("Google Chrome").as_deref(), Some("/Applications/Google Chrome.app"));
+        assert_eq!(find("CHROME.EXE").as_deref(), Some("C:\\Chrome\\chrome.exe"));
+        assert_eq!(find("Notes"), None);
+        assert_eq!(find("Safari"), None);
     }
 }

@@ -23,7 +23,7 @@ import {
     normalizeThemeId
 } from "../../../shared/config/themes";
 import { getConciseTime } from "../../../shared/lib/utils";
-import { getSourceAppIcon, peekSourceAppIcon } from "../../../shared/lib/sourceAppIcon";
+import { getSourceIcon, peekSourceIcon } from "../../../shared/lib/sourceAppIcon";
 import type { Locale } from "../../../shared/types";
 import { translations } from "../../../locales";
 import { toTauriLocalImageSrc } from "../../../shared/lib/localImageSrc";
@@ -302,12 +302,12 @@ const CompactPreviewWindow = () => {
                     });
                     const peeked =
                         next.sourceAppIcon ||
-                        peekSourceAppIcon(next.sourceAppPath) ||
+                        peekSourceIcon(next.sourceApp, next.sourceAppPath) ||
                         null;
                     setSourceAppIcon(peeked);
                     setPayload(next);
-                    if (!peeked && next.sourceAppPath) {
-                        void getSourceAppIcon(next.sourceAppPath).then((icon) => {
+                    if (!peeked && (next.sourceAppPath || next.sourceApp)) {
+                        void getSourceIcon(next.sourceApp, next.sourceAppPath).then((icon) => {
                             if (!disposed && latestRequestIdRef.current === next.requestId) {
                                 setSourceAppIcon(icon);
                                 lastSentSizeRef.current = null;
