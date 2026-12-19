@@ -116,6 +116,21 @@ fn safe_identity(value: &str, fallback: &str) -> String {
     }
 }
 
+/// Names LAN senders use when they don't know which phone they are: the
+/// TieZ phone app's default and the browser page's.
+const GENERIC_LAN_SENDER_NAMES: [&str; 5] = ["手机端", "手机", "mobile", "phone", "手機"];
+
+/// History source for text sent over the LAN. Every LAN sender is a phone (the
+/// TieZ app or the browser page), so it is recorded like phone text from MQTT
+/// or sync: `mobile`, or `mobile:<name>` when the phone was given a name.
+fn lan_text_source(sender_name: &str) -> String {
+    let trimmed = sender_name.trim();
+    let generic = GENERIC_LAN_SENDER_NAMES
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case(trimmed));
+    crate::domain::phone_source::phone_source((!generic).then_some(trimmed))
+}
+
 const UPLOAD_SESSION_TTL: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 const MAX_UPLOAD_SESSIONS: usize = 256;
 
@@ -641,6 +656,7 @@ async fn receive_text(state: Arc<AppState>, payload: ReceiveText) -> axum::respo
     }
     let sender_id = safe_identity(&payload.sender_id, "mobile");
     let sender_name = safe_identity(&payload.sender_name, "手机");
+    let history_source = lan_text_source(&sender_name);
 
     append_message(
         &state.app_handle,
@@ -675,7 +691,7 @@ async fn receive_text(state: Arc<AppState>, payload: ReceiveText) -> axum::respo
             content_type: "text".to_string(),
             content: payload.content.clone(),
             html_content: None,
-            source_app: sender_name.to_string(),
+            source_app: history_source.clone(),
             source_app_path: None,
             timestamp,
             created_at: timestamp,
@@ -711,7 +727,7 @@ async fn receive_text(state: Arc<AppState>, payload: ReceiveText) -> axum::respo
             content_type: "text".to_string(),
             content: payload.content.clone(),
             html_content: None,
-            source_app: "File Transfer".to_string(),
+            source_app: history_source.clone(),
             source_app_path: None,
             timestamp,
             created_at: timestamp,
@@ -1593,6 +1609,18 @@ pub async fn handle_file_download_proxy(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lan_text_is_recorded_as_phone_text() {
+        // Default names from the phone app (old and new) and the browser page.
+        assert_eq!(lan_text_source("手机端"), "mobile");
+        assert_eq!(lan_text_source("Mobile"), "mobile");
+        assert_eq!(lan_text_source(" 手机 "), "mobile");
+        assert_eq!(lan_text_source(""), "mobile");
+        // A named phone keeps its name, under the phone prefix.
+        assert_eq!(lan_text_source("工作机"), "mobile:工作机");
+        assert_eq!(lan_text_source("Google Chrome"), "mobile:Google Chrome");
+    }
 
     #[test]
     fn a_retried_last_chunk_finds_its_upload_done() {

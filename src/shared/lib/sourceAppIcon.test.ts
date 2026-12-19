@@ -8,6 +8,14 @@ describe("getBuiltinSourceIcon", () => {
     }
   });
 
+  it("gives a named phone the phone icon, even one named after an app", () => {
+    const phone = getBuiltinSourceIcon("mobile");
+    for (const source of ["mobile:工作机", "Mobile:iPhone 15 Pro", "mobile:Google Chrome"]) {
+      expect(getBuiltinSourceIcon(source)).toBe(phone);
+      expect(peekSourceIcon(source, null)).toBe(phone);
+    }
+  });
+
   it("returns null for real apps and empty values", () => {
     for (const source of ["Safari", "sync", "", null, undefined]) {
       expect(getBuiltinSourceIcon(source)).toBeNull();

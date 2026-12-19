@@ -49,6 +49,7 @@ import {
 import { parseStandaloneColor } from "../../../shared/lib/colorPreview";
 import { detectCodeLanguage } from "../../../shared/lib/codeHighlight";
 import { getSourceIcon, peekSourceIcon } from "../../../shared/lib/sourceAppIcon";
+import { sourceDisplayName } from "../../../shared/lib/sourceName";
 import { isTauriRuntime } from "../../../shared/lib/tauriRuntime";
 import { readableUrl } from "../../../shared/lib/readableUrl";
 import { openPinStickerWindow } from "../lib/pinStickerControls";
@@ -480,6 +481,7 @@ const ClipboardDetailPane = ({
 
   const sourcePath = item?.source_app_path?.trim() || null;
   const sourceName = item?.source_app?.trim() || null;
+  const sourceLabel = sourceDisplayName(item?.source_app, t("source_mobile"));
   useEffect(() => {
     if (!showSourceAppIcon || (!sourcePath && !sourceName)) {
       setAppIcon(null);
@@ -961,10 +963,10 @@ const ClipboardDetailPane = ({
           {showSourceAppIcon && appIcon && <img className="detail-app-icon" src={appIcon} alt="" />}
           <span
             className="detail-source-name"
-            title={item.source_app || undefined}
-            aria-label={`${t("detail_source")}: ${item.source_app || "—"}`}
+            title={sourceLabel || undefined}
+            aria-label={`${t("detail_source")}: ${sourceLabel || "—"}`}
           >
-            {item.source_app || t(typeLabelKey(originalType))}
+            {sourceLabel || t(typeLabelKey(originalType))}
           </span>
           {item.source_app && <span className="detail-content-type">{t(typeLabelKey(originalType))}</span>}
           {item.content_type === "image" && imageSize?.id === item.id && (

@@ -84,6 +84,7 @@ const rememberFailedSnapshot = (src: string) => {
 import { getRichTextSnapshotDataUrl } from "../../../shared/lib/richTextSnapshot";
 import { getFileIcon as getSystemFileIcon, peekFileIcon } from "../../../shared/lib/fileIcon";
 import { getSourceIcon, peekSourceIcon } from "../../../shared/lib/sourceAppIcon";
+import { sourceDisplayName } from "../../../shared/lib/sourceName";
 import { stripRichStorageMarkers } from "../../../shared/lib/repairHtmlFragment";
 import { registerCompactPreviewControls } from "../lib/compactPreviewControls";
 import { isAnimatedGifSrc, isSpreadsheetLikeSource, richHtmlLooksTabular } from "../lib/richPreview";
@@ -937,6 +938,7 @@ const ClipboardItem = ({
     // search box's tag list, a menu) used to paste whatever row it ended on.
     const pressedHereRef = useRef(false);
     const [sourceAppIcon, setSourceAppIcon] = useState<string | null>(() => peekSourceIcon(item.source_app, item.source_app_path) ?? null);
+    const sourceName = sourceDisplayName(item.source_app, t("source_mobile"));
     const filePaths = useMemo(
         () => item.content_type === "file" ? item.content.split('\n').filter((p) => p.trim()) : [],
         [item.content, item.content_type]
@@ -2393,9 +2395,9 @@ const ClipboardItem = ({
                     <div className="app-info">
                         {item.is_pinned && !dragControls && <Pin size={10} style={{ color: 'var(--accent-color)', marginRight: '-2px' }} />}
                         {showSourceAppIcon
-                            ? renderSourceAppIcon(sourceAppIcon, item.content_type, item.source_app)
+                            ? renderSourceAppIcon(sourceAppIcon, item.content_type, sourceName)
                             : getIcon(item.content_type)}
-                        <span>{item.source_app}</span>
+                        <span>{sourceName}</span>
                     </div>
                 </div>
 

@@ -24,6 +24,7 @@ import {
 } from "../../../shared/config/themes";
 import { getConciseTime } from "../../../shared/lib/utils";
 import { getSourceIcon, peekSourceIcon } from "../../../shared/lib/sourceAppIcon";
+import { sourceDisplayName } from "../../../shared/lib/sourceName";
 import type { Locale } from "../../../shared/types";
 import { translations } from "../../../locales";
 import { toTauriLocalImageSrc } from "../../../shared/lib/localImageSrc";
@@ -42,6 +43,9 @@ const typeLabel = (type: string, language: Locale = "zh") => {
     const key = (TYPE_LABEL_KEYS[type] ?? "type_text") as keyof typeof translations["zh"];
     return translations[language]?.[key] || translations.zh[key];
 };
+
+const sourceMobileLabel = (language: Locale = "zh") =>
+    translations[language]?.source_mobile || translations.zh.source_mobile;
 
 type PreviewPayload = {
     requestId: number;
@@ -957,7 +961,7 @@ const calculateStandardCardDimensions = (
                         ) : (
                             <AppWindow size={14} />
                         )}
-                        <span>{payload?.sourceApp || "Unknown"}</span>
+                        <span>{sourceDisplayName(payload?.sourceApp, sourceMobileLabel(payload?.language)) || "Unknown"}</span>
                     </div>
                     <div className="meta-dot">•</div>
                     <div className="meta-row">

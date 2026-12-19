@@ -4737,6 +4737,17 @@ mod tests {
         assert!(!super::is_setting_sync_eligible(crate::app::setup::SILENT_START_MAC_RESET_KEY));
     }
     #[test]
+    fn a_named_phone_entry_syncs_with_its_name() {
+        // As the phone app writes it (tiez-mobile localEntryToCloudItem).
+        let item: super::CloudSyncItem = serde_json::from_value(serde_json::json!({
+            "content_type":"text","content":"hi","source_app":"mobile:工作机",
+            "timestamp":1,"preview":"hi","tags":[]
+        })).unwrap();
+        let kept = super::drop_invalid_sync_items(&[item]);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].source_app, "mobile:工作机");
+    }
+    #[test]
     fn sensitive_entries_are_excluded_from_snapshots_and_deltas() {
         let mut entry: crate::domain::models::ClipboardEntry = serde_json::from_value(serde_json::json!({
             "id":1,"content_type":"text","content":"example","source_app":"test",

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { isMacPlatform } from "./platform";
+import { isPhoneSource } from "./sourceName";
 import fileTransferSourceIcon from "../../assets/source-icons/file-transfer.svg";
 import keyboardSourceIcon from "../../assets/source-icons/keyboard.svg";
 import manualSourceIcon from "../../assets/source-icons/manual.svg";
@@ -17,8 +18,9 @@ const builtinSourceIcons: Record<string, string> = {
   keyboard: keyboardSourceIcon,
 };
 
+// A named phone (`mobile:<name>`) keeps the phone icon, whatever it is called.
 export const getBuiltinSourceIcon = (sourceApp?: string | null): string | null =>
-  builtinSourceIcons[sourceApp?.trim().toLowerCase() ?? ""] ?? null;
+  isPhoneSource(sourceApp) ? mobileSourceIcon : builtinSourceIcons[sourceApp?.trim().toLowerCase() ?? ""] ?? null;
 
 const MAX_SOURCE_APP_ICON_CACHE = 256;
 const sourceAppIconCache = new Map<string, string | null>();
