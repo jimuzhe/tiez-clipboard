@@ -14,6 +14,7 @@ import {
     ListFilter,
     MessageSquareText,
     Palette,
+    Puzzle,
     Settings2,
     ShieldCheck,
     Sparkles,
@@ -39,6 +40,7 @@ import CloudSyncSettingsGroup, { type CloudSyncStatusPayload } from "./groups/Cl
 import { useE2eKey } from "../hooks/useE2eKey";
 import DefaultAppsSettingsGroup from "./groups/DefaultAppsSettingsGroup";
 import DataSettingsGroup from "./groups/DataSettingsGroup";
+import PluginsSettingsGroup from "./groups/PluginsSettingsGroup";
 import FileTransferSettingsGroup from "./groups/FileTransferSettingsGroup";
 import { useUnreadableSecrets } from "../useUnreadableSecrets";
 import AiSettingsGroup from "./groups/AiSettingsGroup";
@@ -312,14 +314,15 @@ const SECTION_ICONS: Record<string, LucideIcon> = {
     cloud_sync: Cloud,
     file_transfer: Wifi,
     secure_transfer: ShieldCheck,
-    data: Database
+    data: Database,
+    plugins: Puzzle
 };
 
 const NAV_GROUPS: { labelKey: string; ids: string[] }[] = [
     { labelKey: "settings_nav_group_basic", ids: ["general", "appearance"] },
     { labelKey: "settings_nav_group_clipboard", ids: ["clipboard", ADVANCED_ENTRY, "default_apps", "ai"] },
     { labelKey: "settings_nav_group_sync", ids: ["sync", "cloud_sync", "file_transfer"] },
-    { labelKey: "settings_nav_group_data", ids: ["secure_transfer", "data"] }
+    { labelKey: "settings_nav_group_data", ids: ["secure_transfer", "data", "plugins"] }
 ];
 
 const SettingsPanel = (props: SettingsPanelProps) => {
@@ -876,6 +879,16 @@ const SettingsPanel = (props: SettingsPanelProps) => {
                     {...groupState('data')}
                     dataPath={dataPath}
                     portable={releaseBuildInfo.portable}
+                />
+            )
+        },
+        {
+            id: "plugins",
+            label: t("plugins_settings"),
+            node: (
+                <PluginsSettingsGroup
+                    t={t}
+                    {...groupState('plugins')}
                 />
             )
         }
