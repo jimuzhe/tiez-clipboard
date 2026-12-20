@@ -2108,6 +2108,7 @@ fn apply_remote_changes(
             sort_at: effective_timestamp,
             preview,
             is_pinned: item.is_pinned,
+            is_favorite: false,
             tags: item.tags.clone(),
             note: String::new(),
             use_count: item.use_count,
