@@ -351,6 +351,9 @@ pub struct StartupSettings {
     pub light_mode_idle_minutes: u64,
     pub auto_close_server: bool,
     pub sound_volume: f64,
+    pub paste_mode: String,
+    pub long_text_threshold_chars: u64,
+    pub sync_auto_copy: bool,
 }
 
 pub(crate) fn load_settings(repo: &impl SettingsRepository) -> StartupSettings {
@@ -521,6 +524,25 @@ pub(crate) fn load_settings(repo: &impl SettingsRepository) -> StartupSettings {
             .unwrap_or(Some("1.0".to_string()))
             .and_then(|v| crate::database::sound_volume_from_setting(&v))
             .unwrap_or(1.0),
+        paste_mode: repo
+            .get("app.paste_mode")
+            .ok()
+            .flatten()
+            .filter(|v| v == "long_text_file")
+            .unwrap_or_else(|| "original".to_string()),
+        long_text_threshold_chars: repo
+            .get("app.long_text_threshold_chars")
+            .ok()
+            .flatten()
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(|v| v.clamp(1, 10_000_000))
+            .unwrap_or(2000),
+        sync_auto_copy: repo
+            .get("app.sync_auto_copy")
+            .ok()
+            .flatten()
+            .map(|v| v == "true")
+            .unwrap_or(false),
     }
 }
 
@@ -614,6 +636,9 @@ pub(crate) fn settings_state_from(s: &StartupSettings) -> SettingsState {
         main_hotkey: std::sync::Mutex::new(s.main_hotkey.clone()),
         monitors: std::sync::Mutex::new(Vec::new()),
         sound_volume: std::sync::Mutex::new(s.sound_volume),
+        paste_mode: std::sync::Mutex::new(s.paste_mode.clone()),
+        long_text_threshold_chars: std::sync::atomic::AtomicU64::new(s.long_text_threshold_chars),
+        sync_auto_copy: AtomicBool::new(s.sync_auto_copy),
     }
 }
 
