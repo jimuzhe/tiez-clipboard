@@ -101,6 +101,7 @@ const AppHeader = ({
 
   const getTypeName = (type: string) => {
     switch (type) {
+      case "favorite": return t('type_favorite');
       case "code": return t('type_code');
       case "link":
       case "url": return t('type_url');
