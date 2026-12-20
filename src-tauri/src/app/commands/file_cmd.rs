@@ -24,6 +24,13 @@ pub fn get_file_size(path: String) -> AppResult<FileSize> {
     })
 }
 
+/// Write a small text file to a path the user picked in a save dialog
+/// (e.g. the SmsForwarder phone config export).
+#[tauri::command]
+pub async fn export_text_file(target_path: String, content: String) -> AppResult<()> {
+    std::fs::write(Path::new(&target_path), content).map_err(AppError::from)
+}
+
 #[tauri::command]
 pub async fn save_file_copy(source_path: String, target_path: String) -> AppResult<()> {
     copy_file_to(Path::new(&source_path), Path::new(&target_path))
