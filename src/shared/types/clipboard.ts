@@ -15,6 +15,7 @@ export interface ClipboardEntry {
   sort_at?: number;
   preview: string;
   is_pinned: boolean;
+  is_favorite?: boolean;
   tags: string[];
   /** Free-text remark (not a category tag) */
   note?: string;
