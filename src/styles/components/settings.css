@@ -50,6 +50,40 @@
   container-name: settings;
 }
 
+.settings-search-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--st-divider);
+  border-radius: var(--st-control-radius);
+  background: var(--pane-item-hover);
+  color: var(--text-secondary, inherit);
+}
+.settings-search-box input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font-size: var(--st-control-size);
+}
+.settings-search-clear {
+  display: inline-flex;
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  padding: 2px;
+}
+.settings-search-empty {
+  padding: 16px;
+  text-align: center;
+  font-size: var(--st-desc-size);
+  opacity: 0.7;
+}
+
 .settings-panel-root {
   display: flex;
   flex-direction: column;

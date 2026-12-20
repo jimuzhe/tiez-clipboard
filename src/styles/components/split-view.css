@@ -693,3 +693,7 @@ body.split-view-active .main-content.is-split .history-item.compact.selected .it
 .detail-file-preview .detail-text {
   tab-size: 4;
 }
+
+.detail-plugin-panel { margin-top: 12px; }
+.detail-plugin-panel-title { margin: 0 0 6px; font-size: var(--font-size-sm); font-weight: 600; opacity: 0.8; }
+.detail-plugin-panel-body { font-size: var(--font-size-sm); line-height: 1.6; overflow-wrap: anywhere; }
