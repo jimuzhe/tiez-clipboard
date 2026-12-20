@@ -8,6 +8,12 @@ import {
     isMqttConfigQrReady,
 } from "../../utils/configQr";
 import E2eKeyPanel from "./E2eKeyPanel";
+import { save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { withNativeDialog } from "../../../../shared/lib/focus";
+import {
+    buildSmsForwarderConfig,
+    SMSFORWARDER_RELEASES_URL,
+} from "../../utils/smsForwarderExport";
 
 interface LabelWithHintProps {
     label: string;
@@ -73,6 +79,7 @@ const SyncSettingsGroup = ({
     saveE2eKey
 }: SyncSettingsGroupProps) => {
     const [syncAutoCopy, setSyncAutoCopy] = useState(false);
+    const [smsExportStatus, setSmsExportStatus] = useState("");
     useEffect(() => {
         invoke<Record<string, string>>('get_settings')
             .then((settings) => setSyncAutoCopy(settings['app.sync_auto_copy'] === 'true'))
@@ -143,6 +150,58 @@ const SyncSettingsGroup = ({
                         }}
                     >
                         {t('mqtt_preset_apply')}
+                    </button>
+                </div>
+                <div className="settings-notice settings-notice--action">
+                    <span>{smsExportStatus || t('smsforwarder_export_hint')}</span>
+                    <button
+                        type="button"
+                        className="settings-action-button settings-action-button--small"
+                        onClick={async () => {
+                            if (!mqttServer.trim() || !mqttTopic.trim()) {
+                                setSmsExportStatus(t('smsforwarder_export_need_topic'));
+                                return;
+                            }
+                            try {
+                                const target = await withNativeDialog(
+                                    () => saveDialog({
+                                        defaultPath: "SmsForwarder.json",
+                                        filters: [{ name: "JSON", extensions: ["json"] }],
+                                    }),
+                                    "settings:smsforwarder-export",
+                                );
+                                if (!target) return;
+                                await invoke("export_text_file", {
+                                    targetPath: target,
+                                    content: buildSmsForwarderConfig({
+                                        server: mqttServer,
+                                        port: mqttPort,
+                                        topic: mqttTopic,
+                                        username: mqttUser,
+                                        password: mqttPass,
+                                        ssl: mqttProtocol === 'mqtts://',
+                                    }),
+                                });
+                                setSmsExportStatus(t('smsforwarder_export_done'));
+                            } catch (error) {
+                                console.error("Failed to export SmsForwarder config", error);
+                            }
+                        }}
+                    >
+                        {t('smsforwarder_export_apply')}
+                    </button>
+                    <button
+                        type="button"
+                        className="settings-action-button settings-action-button--small"
+                        onClick={() => {
+                            invoke("open_content", {
+                                id: 0,
+                                content: SMSFORWARDER_RELEASES_URL,
+                                contentType: 'url'
+                            });
+                        }}
+                    >
+                        {t('smsforwarder_download_apk')}
                     </button>
                 </div>
                 <div className="setting-item">
