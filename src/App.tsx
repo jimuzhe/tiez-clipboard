@@ -76,7 +76,7 @@ import { useRevealReset } from "./features/app/hooks/useRevealReset";
 import { usePaneWidth } from "./shared/hooks/usePaneWidth";
 import PaneDivider from "./shared/components/PaneDivider";
 import { quickPasteOrder } from "./shared/lib/quickPasteOrder";
-import { loadPlugins, setPluginToastHandler } from "./features/plugins/pluginEngine";
+import { loadPlugins, notifyPluginSelect, setPluginToastHandler } from "./features/plugins/pluginEngine";
 
 
 const insertHistoryItem = (list: ClipboardEntry[], item: ClipboardEntry) => {
@@ -1048,7 +1048,7 @@ const App = () => {
     searchInputRef
   });
 
-  const { copyToClipboard, copyWithoutPaste, openContent, deleteEntry, deleteEntryById, togglePin, handleUpdateTags, handleUpdateNote } =
+  const { copyToClipboard, copyWithoutPaste, openContent, deleteEntry, deleteEntryById, togglePin, toggleFavorite, handleUpdateTags, handleUpdateNote } =
     useClipboardActions({
       t,
       pushToast,
@@ -1170,6 +1170,7 @@ const App = () => {
     copyToClipboard: copyByButton,
     openContent,
     togglePin,
+    toggleFavorite,
     deleteEntry,
     handleAIAction,
     handleAISupplement,
@@ -1192,6 +1193,16 @@ const App = () => {
   });
 
   useSearchFetchTrigger({ debouncedSearch, isComposing, typeFilter, sortMode: clipboardSortMode, fetchHistory });
+
+  // Plugin onSelect hooks follow the selection.
+  const pluginSelectedItem = navigableHistory.find((item) => item.id === selectedItemId) ?? null;
+  const pluginSelectedIdRef = useRef<number | null | undefined>(undefined);
+  useEffect(() => {
+    const id = pluginSelectedItem?.id ?? null;
+    if (pluginSelectedIdRef.current === id) return;
+    pluginSelectedIdRef.current = id;
+    notifyPluginSelect(pluginSelectedItem);
+  }, [pluginSelectedItem]);
 
   useScrollToSelection({
     filteredHistory: navigableHistory,
@@ -1298,6 +1309,7 @@ const App = () => {
     setRevealedIds,
     openContent,
     togglePin,
+    toggleFavorite,
     deleteEntry,
     setEditingTagsId,
     setEditingNoteId,
