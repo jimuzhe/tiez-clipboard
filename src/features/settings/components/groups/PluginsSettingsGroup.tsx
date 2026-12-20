@@ -3,11 +3,50 @@ import { invoke } from "@tauri-apps/api/core";
 import { ChevronDown, ChevronRight, FolderOpen, RefreshCw } from "lucide-react";
 import { SettingSwitch } from "../SettingControls";
 import {
+    getPluginSettingValue,
     getPluginState,
     loadPlugins,
     setPluginEnabled,
+    setPluginSettingValue,
     subscribePlugins,
+    type PluginSettingDef,
 } from "../../../plugins/pluginEngine";
+
+const PluginSettingRow = ({ def }: { def: PluginSettingDef }) => {
+    const [value, setValue] = useState<boolean | string>(def.defaultValue);
+    useEffect(() => {
+        let alive = true;
+        void getPluginSettingValue(def).then((v) => {
+            if (alive) setValue(def.type === 'toggle' ? Boolean(v) : String(v ?? ''));
+        });
+        return () => { alive = false; };
+    }, [def]);
+    const save = (next: boolean | string) => {
+        setValue(next);
+        void setPluginSettingValue(def, next).catch(console.error);
+    };
+    return (
+        <div className="setting-item is-child">
+            <div className="item-label-group">
+                <span className="item-label">{def.label}</span>
+            </div>
+            {def.type === 'toggle' ? (
+                <SettingSwitch
+                    checked={Boolean(value)}
+                    onChange={(e) => save(e.target.checked)}
+                />
+            ) : (
+                <input
+                    type="text"
+                    className="search-input settings-field settings-field--md"
+                    value={String(value)}
+                    onChange={(e) => setValue(e.target.value)}
+                    onBlur={(e) => save(e.target.value)}
+                />
+            )}
+        </div>
+    );
+};
 
 interface PluginsSettingsGroupProps {
     t: (key: string) => string;
@@ -83,8 +122,12 @@ const PluginsSettingsGroup = ({ t, collapsed, onToggle }: PluginsSettingsGroupPr
                         const meta = [plugin.version && `v${plugin.version}`, plugin.author, plugin.fileName]
                             .filter(Boolean)
                             .join(' · ');
+                        const defs = pluginState.settingDefs.filter(
+                            (def) => def.pluginFile === plugin.fileName
+                        );
                         return (
-                            <div className="setting-item" key={plugin.fileName}>
+                            <div key={plugin.fileName}>
+                            <div className="setting-item">
                                 <div className="item-label-group">
                                     <span className="item-label">{plugin.name}</span>
                                     {plugin.description && (
@@ -104,6 +147,10 @@ const PluginsSettingsGroup = ({ t, collapsed, onToggle }: PluginsSettingsGroupPr
                                             .catch(console.error);
                                     }}
                                 />
+                            </div>
+                            {defs.map((def) => (
+                                <PluginSettingRow key={`${def.pluginFile}:${def.key}`} def={def} />
+                            ))}
                             </div>
                         );
                     })}
