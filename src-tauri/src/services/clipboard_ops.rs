@@ -259,6 +259,87 @@ fn current_entry_file(
     (path.as_os_str() != raw_path).then(|| path.to_string_lossy().into_owned())
 }
 
+/// Long-text paste mode (`app.paste_mode = "long_text_file"`): a text entry
+/// longer than `app.long_text_threshold_chars` is written to a .txt file and
+/// pasted as that file, so chat windows receive an attachment instead of a
+/// wall of text. Returns (file path, "file") when converted. Only paste
+/// paths call this; plain copying/capture is untouched.
+pub(crate) fn maybe_convert_long_text_for_paste(
+    app_handle: &tauri::AppHandle,
+    content: &str,
+    content_type: &str,
+) -> Option<(String, String)> {
+    if !matches!(content_type, "text" | "code" | "url" | "rich_text") {
+        return None;
+    }
+    let settings = app_handle.try_state::<SettingsState>()?;
+    let mode = settings.paste_mode.lock().ok()?.clone();
+    if mode != "long_text_file" {
+        return None;
+    }
+    let threshold = settings.long_text_threshold_chars.load(Ordering::Relaxed);
+    if content.chars().count() as u64 <= threshold {
+        return None;
+    }
+    let data_dir = crate::services::content_handler::app_data_dir(app_handle)?;
+    let dir = data_dir.join("paste_files");
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join(long_text_file_name(content));
+    std::fs::write(&path, content).ok()?;
+    Some((path.to_string_lossy().into_owned(), "file".to_string()))
+}
+
+fn long_text_file_name(content: &str) -> String {
+    let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S");
+    let summary: String = content
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("clipboard")
+        .chars()
+        .map(|ch| {
+            if ch.is_alphanumeric() || matches!(ch, '-' | '_' | ' ') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .take(24)
+        .collect();
+    let summary = summary.trim().trim_matches('_').trim();
+    if summary.is_empty() {
+        format!("paste-{stamp}.txt")
+    } else {
+        format!("paste-{stamp}-{summary}.txt")
+    }
+}
+
+/// Sync auto-copy (`app.sync_auto_copy`, default off): text that just arrived
+/// from another device (MQTT/WebDAV) goes straight to the system clipboard
+/// so it can be pasted with Ctrl+V. The own-write hash is set first so the
+/// clipboard monitor does not record it as a fresh local copy.
+pub fn write_synced_text_to_clipboard(app_handle: &tauri::AppHandle, text: &str) -> bool {
+    let enabled = app_handle
+        .try_state::<SettingsState>()
+        .is_some_and(|settings| settings.sync_auto_copy.load(Ordering::Relaxed));
+    if !enabled || text.is_empty() {
+        return false;
+    }
+    let (content_hash, current_time) = calculate_content_hash(text);
+    crate::LAST_APP_SET_HASH.store(content_hash, Ordering::SeqCst);
+    crate::LAST_APP_SET_HASH_ALT.store(0, Ordering::SeqCst);
+    crate::LAST_APP_SET_TIMESTAMP.store(current_time, Ordering::SeqCst);
+    if let Ok(mut clipboard) = Clipboard::new() {
+        for _ in 0..3 {
+            if clipboard.set_text(text.to_string()).is_ok() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+    }
+    false
+}
+
 fn resolve_rich_image_fallback_bytes(payload: &str) -> Option<Vec<u8>> {
     let value = payload.trim();
 
@@ -495,6 +576,15 @@ async fn copy_to_clipboard_inner(
         }
     }
     content = with_current_entry_file(&app_handle, &content_type, content);
+    if paste || paste_blocked {
+        if let Some((path, file_type)) =
+            maybe_convert_long_text_for_paste(&app_handle, &content, &content_type)
+        {
+            content = path;
+            content_type = file_type;
+            html_content = None;
+        }
+    }
 
     // 1. Handle Window Visibility and Focus
     if paste {
@@ -645,6 +735,13 @@ pub async fn paste_content_transiently(
         }
     }
     content = with_current_entry_file(&app_handle, &current_type, content);
+    if let Some((path, file_type)) =
+        maybe_convert_long_text_for_paste(&app_handle, &content, &current_type)
+    {
+        content = path;
+        current_type = file_type;
+        html_content = None;
+    }
 
     remember_recent_paste(
         &app_handle,

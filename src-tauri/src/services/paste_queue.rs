@@ -115,13 +115,24 @@ async fn paste_next_step_inner(app_handle: tauri::AppHandle) {
         };
 
         if let Some(entry) = entry_opt {
-            let c_type = entry.content_type;
-            let content = crate::services::clipboard_ops::with_current_entry_file(
+            let mut c_type = entry.content_type;
+            let mut content = crate::services::clipboard_ops::with_current_entry_file(
                 &app_handle,
                 &c_type,
                 entry.content,
             );
-            let html_content = entry.html_content;
+            let mut html_content = entry.html_content;
+            if let Some((path, file_type)) =
+                crate::services::clipboard_ops::maybe_convert_long_text_for_paste(
+                    &app_handle,
+                    &content,
+                    &c_type,
+                )
+            {
+                content = path;
+                c_type = file_type;
+                html_content = None;
+            }
             let is_pinned = entry.is_pinned;
             let has_tags = !entry.tags.is_empty();
             // CRITICAL: Update last_pasted_content BEFORE modifying clipboard to prevent race condition

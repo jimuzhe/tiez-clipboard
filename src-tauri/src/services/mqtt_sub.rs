@@ -1,11 +1,8 @@
 use crate::database::DbState;
-use crate::global_state::{LAST_APP_SET_HASH, LAST_APP_SET_TIMESTAMP};
 use crate::infrastructure::repository::settings_repo::SettingsRepository;
 use crate::services::sync_notifications::{self, NoticeReceiver, PublishRoute};
 use crate::{error, info};
 use rumqttc::{AsyncClient, Event, Incoming, MqttOptions, QoS, Transport};
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -889,23 +886,9 @@ fn apply_incoming_text(app: &AppHandle, text: String) {
 }
 
 fn write_incoming_text(app: &AppHandle, text: String) {
-    let normalized = text.trim().replace("\r\n", "\n");
-    let mut hasher = DefaultHasher::new();
-    normalized.hash(&mut hasher);
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    LAST_APP_SET_HASH.store(hasher.finish(), Ordering::SeqCst);
-    LAST_APP_SET_TIMESTAMP.store(now, Ordering::SeqCst);
-    if let Ok(mut clipboard) = arboard::Clipboard::new() {
-        for _ in 0..3 {
-            if clipboard.set_text(text.clone()).is_ok() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-    }
+    // Only with sync auto-copy on does the synced text land on the system
+    // clipboard (ready for Ctrl+V); it is recorded in history either way.
+    crate::services::clipboard_ops::write_synced_text_to_clipboard(app, &text);
     crate::services::clipboard::process_new_entry(
         app,
         crate::services::clipboard::ClipboardData::Text(text),

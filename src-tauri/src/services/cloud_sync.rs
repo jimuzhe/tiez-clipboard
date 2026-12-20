@@ -1926,6 +1926,8 @@ fn apply_remote_changes(
         .try_state::<DbState>()
         .ok_or_else(|| AppError::Internal("DB state unavailable".to_string()))?;
     let mut applied = 0usize;
+    // Newest text entry this batch actually inserted (sync auto-copy).
+    let mut newest_new_text: Option<(i64, String)> = None;
     let app_data_dir = get_app_data_dir(app);
     // Row id -> cross-platform content hash (None: sensitive or gone).
     let mut canonical_hashes: HashMap<i64, Option<i64>> = HashMap::new();
@@ -2120,6 +2122,17 @@ fn apply_remote_changes(
             .repo
             .save_with_conn(&conn, &entry, app_data_dir.as_deref(), None)
             .map_err(AppError::Internal)?;
+        // Sync auto-copy candidate: brand-new text, fresh enough that it is
+        // something just copied on another device (not a first full pull).
+        if matches!(item.content_type.as_str(), "text" | "code" | "url" | "rich_text")
+            && effective_timestamp >= now_ms() - 15 * 60 * 1000
+            && effective_timestamp <= now_ms() + 5 * 60 * 1000
+            && newest_new_text
+                .as_ref()
+                .is_none_or(|(ts, _)| effective_timestamp >= *ts)
+        {
+            newest_new_text = Some((effective_timestamp, item.content.clone()));
+        }
         if item.tags_updated_at > 0 {
             conn.execute(
                 "UPDATE clipboard_history SET tags_updated_at = ?1 WHERE id = ?2",
@@ -2139,6 +2152,9 @@ fn apply_remote_changes(
         })?;
     }
 
+    if let Some((_, text)) = newest_new_text {
+        crate::services::clipboard_ops::write_synced_text_to_clipboard(app, &text);
+    }
     Ok(applied)
 }
 
