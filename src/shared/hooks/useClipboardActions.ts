@@ -6,6 +6,41 @@ import type { MouseEvent as ReactMouseEvent } from "react";
 import type { ClipboardEntry } from "../types";
 import type { VirtualClipboardListHandle } from "../../features/clipboard/types";
 import { reconcileHistoryTags } from "../lib/historyState";
+import {
+  applyCopyPlugins,
+  applyPastePlugins,
+  hasCopyHooks,
+  hasPasteHooks,
+  TEXT_CONTENT_TYPES,
+} from "../../features/plugins/pluginEngine";
+
+/**
+ * Run plugin transforms over the full text. Returns the transformed text
+ * when a plugin changed it (sent as contentOverride so the backend does not
+ * substitute the stored original), or undefined when unchanged.
+ */
+const pluginTransform = async (
+  kind: "paste" | "copy",
+  id: number,
+  content: string,
+  contentType: string
+): Promise<string | undefined> => {
+  if (!TEXT_CONTENT_TYPES.has(contentType)) return undefined;
+  if (kind === "paste" ? !hasPasteHooks() : !hasCopyHooks()) return undefined;
+  let full = content;
+  if (id !== 0 && content.length >= 1990) {
+    try {
+      full = await invoke<string>("get_clipboard_content", { id });
+    } catch {
+      full = content;
+    }
+  }
+  const meta = { id, contentType };
+  const next = kind === "paste"
+    ? await applyPastePlugins(full, meta)
+    : await applyCopyPlugins(full, meta);
+  return next !== full ? next : undefined;
+};
 
 interface UseClipboardActionsOptions {
   t: (key: string) => string;
@@ -54,8 +89,10 @@ export const useClipboardActions = ({
         const invokeContent = invokeContentFor(id, content, contentType);
 
         if (clickCopyOnly) {
+          const contentOverride = await pluginTransform("copy", id, content, contentType);
           await invoke("copy_to_clipboard", {
             content: invokeContent,
+            contentOverride,
             contentType,
             paste: false,
             id: id,
@@ -75,8 +112,10 @@ export const useClipboardActions = ({
         }
 
         const shouldDelete = deleteAfterPaste && !isPinned && tags.length === 0;
+        const contentOverride = await pluginTransform("paste", id, content, contentType);
         await invoke("copy_to_clipboard", {
           content: invokeContent,
+          contentOverride,
           contentType,
           paste: true,
           id: id,
@@ -112,8 +151,10 @@ export const useClipboardActions = ({
   const copyWithoutPaste = useCallback(
     async ({ id, content, content_type }: ClipboardEntry) => {
       try {
+        const contentOverride = await pluginTransform("copy", id, content, content_type);
         await invoke("copy_to_clipboard", {
           content: invokeContentFor(id, content, content_type),
+          contentOverride,
           contentType: content_type,
           paste: false,
           id,
