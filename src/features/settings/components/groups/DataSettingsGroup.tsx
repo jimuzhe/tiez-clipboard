@@ -110,8 +110,7 @@ const DataSettingsGroup = ({
     theme,
     collapsed,
     onToggle,
-    dataPath,
-    portable
+    dataPath
 }: DataSettingsGroupProps) => {
     const [modalOpen, setModalOpen] = useState(false);
     const [step, setStep] = useState<ImportStep>("apps");
@@ -436,8 +435,7 @@ const DataSettingsGroup = ({
                                     <span className="item-label">{t("data_path")}</span>
                                 </div>
                                 <div className="settings-action-group">
-                                    {!portable && (
-                                        <button
+                                    <button
                                             type="button"
                                             className="settings-action-button settings-action-button--small"
                                             onClick={async () => {
@@ -472,7 +470,31 @@ const DataSettingsGroup = ({
                                         >
                                             {t("change_app")}
                                         </button>
-                                    )}
+                                    <button
+                                        type="button"
+                                        className="settings-action-button settings-action-button--small"
+                                        onClick={async () => {
+                                            await withNativeDialog(async () => {
+                                                const confirmed = await ask(
+                                                    t("data_path_reset_confirm"),
+                                                    { title: t("data_path_reset"), kind: "warning", okLabel: t("data_move_action"), cancelLabel: t("cancel") }
+                                                );
+                                                if (!confirmed) return;
+                                                try {
+                                                    await invoke("reset_data_path");
+                                                    await invoke("relaunch");
+                                                } catch (error: unknown) {
+                                                    console.error(error);
+                                                    await message(
+                                                        t("data_move_failed").replace("{e}", formatError(error, t)),
+                                                        { title: t("data_path_reset"), kind: "error" }
+                                                    );
+                                                }
+                                            }, "settings:reset-data-path");
+                                        }}
+                                    >
+                                        {t("data_path_reset")}
+                                    </button>
                                     <button
                                         type="button"
                                         className="settings-action-button settings-action-button--small"
@@ -497,9 +519,7 @@ const DataSettingsGroup = ({
                             <div className="data-panel settings-path-panel is-static">
                                 {dataPath}
                             </div>
-                            {portable && (
-                                <span className="item-desc">{t("data_path_portable_hint")}</span>
-                            )}
+                            <span className="item-desc">{t("data_path_portable_hint")}</span>
                         </div>
                         <div className="setting-item clipboard-import-entry">
                             <div className="item-label-group">
