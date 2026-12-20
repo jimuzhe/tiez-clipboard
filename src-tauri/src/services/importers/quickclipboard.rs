@@ -9,8 +9,8 @@ use std::time::UNIX_EPOCH;
 
 const PAGE_SIZE: i64 = 250;
 const MAX_EXTRACTED_FILES: usize = 500_000;
-const MAX_ZIP_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-const MAX_ZIP_ENTRY_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_ZIP_TOTAL_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+const MAX_ZIP_ENTRY_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 
 pub struct QuickClipboardImporter;
@@ -176,7 +176,11 @@ fn prepare_source(path: &Path) -> Result<PreparedSource, String> {
             return Err("QuickClipboard 导出包中图片数量过多".to_string());
         }
         if entry.size() > MAX_ZIP_ENTRY_BYTES {
-            return Err("QuickClipboard 导出包中有单个文件过大".to_string());
+            if is_database {
+                return Err("QuickClipboard 数据库过大".to_string());
+            }
+            // Oversized image: skip it instead of failing the whole import.
+            continue;
         }
         total_bytes = total_bytes.saturating_add(entry.size());
         if total_bytes > MAX_ZIP_TOTAL_BYTES {
