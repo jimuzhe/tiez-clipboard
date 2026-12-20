@@ -76,6 +76,7 @@ import { useRevealReset } from "./features/app/hooks/useRevealReset";
 import { usePaneWidth } from "./shared/hooks/usePaneWidth";
 import PaneDivider from "./shared/components/PaneDivider";
 import { quickPasteOrder } from "./shared/lib/quickPasteOrder";
+import { loadPlugins, setPluginToastHandler } from "./features/plugins/pluginEngine";
 
 
 const insertHistoryItem = (list: ClipboardEntry[], item: ClipboardEntry) => {
@@ -920,6 +921,13 @@ const App = () => {
 
 
   useToastListener({ pushToast });
+
+  // Local JS plugins: load enabled ones once at startup.
+  useEffect(() => {
+    setPluginToastHandler((message) => pushToast(message, 2500));
+    void loadPlugins();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Tray menu "Settings…": the window is already open, show the settings page.
   const openSettingsFromTray = useCallback(() => {
