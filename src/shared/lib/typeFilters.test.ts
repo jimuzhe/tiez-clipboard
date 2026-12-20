@@ -3,9 +3,11 @@ import { TYPE_FILTERS, cycleTypeFilter } from "./typeFilters";
 
 describe("cycleTypeFilter", () => {
   it("steps forward and back through the tabs", () => {
-    expect(cycleTypeFilter(null, 1)).toBe("text");
+    expect(cycleTypeFilter(null, 1)).toBe("favorite");
+    expect(cycleTypeFilter("favorite", 1)).toBe("text");
     expect(cycleTypeFilter("text", 1)).toBe("image");
     expect(cycleTypeFilter("image", -1)).toBe("text");
+    expect(cycleTypeFilter("text", -1)).toBe("favorite");
   });
 
   it("wraps around at both ends", () => {
@@ -14,6 +16,6 @@ describe("cycleTypeFilter", () => {
   });
 
   it("treats a filter that has no tab as 全部", () => {
-    expect(cycleTypeFilter("unknown", 1)).toBe("text");
+    expect(cycleTypeFilter("unknown", 1)).toBe("favorite");
   });
 });

@@ -1,6 +1,7 @@
 /** The category tabs under the search box, in display order; null is 全部. */
 export const TYPE_FILTERS: readonly (string | null)[] = [
   null,
+  "favorite",
   "text",
   "image",
   "file",
