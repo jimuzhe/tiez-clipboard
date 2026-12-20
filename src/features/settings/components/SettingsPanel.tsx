@@ -15,6 +15,8 @@ import {
     MessageSquareText,
     Palette,
     Puzzle,
+    Search,
+    X,
     Settings2,
     ShieldCheck,
     Sparkles,
@@ -390,6 +392,10 @@ const SettingsPanel = (props: SettingsPanelProps) => {
     const isWide = useWideWindow();
     const wideLayout = splitViewEnabled && isWide;
     const [activeSection, setActiveSection] = useState("general");
+    const [settingsQuery, setSettingsQuery] = useState("");
+    const searchingSettings = settingsQuery.trim().length > 0;
+    const settingsRootRef = useRef<HTMLDivElement | null>(null);
+    const [settingsMatchCount, setSettingsMatchCount] = useState<number | null>(null);
     const { flaggedSections, acknowledge: acknowledgeUnreadable } = useUnreadableSecrets();
     const attentionBadge = (
         <span className="settings-attention-badge" role="img" aria-label={t("secret_reenter_hint")} title={t("secret_reenter_hint")}>!</span>
@@ -543,7 +549,7 @@ const SettingsPanel = (props: SettingsPanelProps) => {
     // Narrow windows show an accordion of collapsible groups. Wide ones list the
     // sections on the left and show the selected group, always open, on the right.
     const { key: e2eKey, save: saveE2eKey } = useE2eKey();
-    const groupState = (id: string) => wideLayout
+    const groupState = (id: string) => wideLayout || searchingSettings
         ? { collapsed: false, onToggle: noop }
         : { collapsed: collapsedGroups[id], onToggle: () => toggleGroup(id) };
 
@@ -915,6 +921,49 @@ const SettingsPanel = (props: SettingsPanelProps) => {
         });
     }, [wideLayout, sectionIds, collapsedGroups, activeSection, toggleGroup]);
 
+    // Settings search: while a query is present every section renders
+    // expanded (below) and rows whose visible text doesn't match are hidden.
+    // DOM text keeps this working for every group without per-row metadata;
+    // the advanced subpage and the about footer are not searched.
+    useEffect(() => {
+        const root = settingsRootRef.current;
+        if (!root) return;
+        const query = settingsQuery.trim().toLowerCase();
+        const groups = root.querySelectorAll<HTMLElement>("[data-settings-section]");
+        if (!query) {
+            root.querySelectorAll<HTMLElement>("[data-settings-hidden]").forEach((el) => {
+                el.style.display = "";
+                el.removeAttribute("data-settings-hidden");
+            });
+            setSettingsMatchCount(null);
+            return;
+        }
+        let matches = 0;
+        groups.forEach((group) => {
+            const header = group.querySelector(".group-header");
+            const groupMatches = (header?.textContent || "").toLowerCase().includes(query);
+            let visible = 0;
+            group.querySelectorAll<HTMLElement>(".setting-item").forEach((row) => {
+                const hit = groupMatches || (row.textContent || "").toLowerCase().includes(query);
+                row.style.display = hit ? "" : "none";
+                if (hit) { row.removeAttribute("data-settings-hidden"); visible += 1; }
+                else row.setAttribute("data-settings-hidden", "1");
+            });
+            group.querySelectorAll<HTMLElement>(".settings-section-title").forEach((title) => {
+                const hit = groupMatches || (title.textContent || "").toLowerCase().includes(query);
+                title.style.display = hit ? "" : "none";
+                if (hit) title.removeAttribute("data-settings-hidden");
+                else title.setAttribute("data-settings-hidden", "1");
+            });
+            const showGroup = visible > 0 || groupMatches;
+            group.style.display = showGroup ? "" : "none";
+            if (showGroup) group.removeAttribute("data-settings-hidden");
+            else group.setAttribute("data-settings-hidden", "1");
+            matches += visible;
+        });
+        setSettingsMatchCount(matches);
+    }, [settingsQuery, searchingSettings, wideLayout]);
+
     const footer = (
         <SettingsFooter
             expanded={wideLayout}
@@ -1029,7 +1078,29 @@ const SettingsPanel = (props: SettingsPanelProps) => {
 
     return (
         <SettingsHintProvider>
-            <div className="settings-panel-root">
+            <div className="settings-panel-root" ref={settingsRootRef}>
+                {settingsSubpage !== "advanced" && (
+                    <div className="settings-search-box">
+                        <Search size={14} aria-hidden="true" />
+                        <input
+                            type="text"
+                            value={settingsQuery}
+                            onChange={(e) => setSettingsQuery(e.target.value)}
+                            placeholder={t("settings_search_placeholder")}
+                            aria-label={t("settings_search_placeholder")}
+                        />
+                        {searchingSettings && (
+                            <button
+                                type="button"
+                                className="settings-search-clear"
+                                aria-label={t("clear_search")}
+                                onClick={() => setSettingsQuery("")}
+                            >
+                                <X size={14} />
+                            </button>
+                        )}
+                    </div>
+                )}
                 {settingsSubpage === "advanced" ? (
                     <AdvancedSettingsGroup
                         t={t}
@@ -1039,6 +1110,21 @@ const SettingsPanel = (props: SettingsPanelProps) => {
                         setAppCleanupPolicies={setAppCleanupPolicies}
                         installedApps={installedApps}
                     />
+                ) : searchingSettings ? (
+                    <>
+                        {sections.map((section) => (
+                            <div
+                                key={section.id}
+                                className="settings-section"
+                                data-settings-section={section.id}
+                            >
+                                {section.node}
+                            </div>
+                        ))}
+                        {settingsMatchCount === 0 && (
+                            <div className="settings-search-empty">{t("settings_search_no_results")}</div>
+                        )}
+                    </>
                 ) : wideLayout ? (
                     renderWide()
                 ) : (
