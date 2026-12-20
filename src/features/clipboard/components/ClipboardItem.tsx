@@ -9,6 +9,7 @@ import { emit, listen } from "@tauri-apps/api/event";
 import {
     Pin,
     PinOff,
+    Star,
     Eye,
     EyeOff,
     ExternalLink,
@@ -860,6 +861,7 @@ const ClipboardItem = ({
     onToggleReveal,
     onOpen,
     onTogglePin,
+    onToggleFavorite,
     onDelete,
     onToggleTagEditor,
     onToggleNoteEditor,
@@ -2528,6 +2530,19 @@ const ClipboardItem = ({
                                             <button
                                                 type="button"
                                                 role="menuitem"
+                                                className={`compact-action-menu-item ${item.is_favorite ? "is-active" : ""}`}
+                                                onClick={(e) => {
+                                                    setIsMoreMenuOpen(false);
+                                                    onToggleFavorite?.(e);
+                                                }}
+                                            >
+                                                <Star size={13} fill={item.is_favorite ? "currentColor" : "none"} />
+                                                <span>{item.is_favorite ? t('unfavorite') : t('favorite')}</span>
+                                            </button>
+
+                                            <button
+                                                type="button"
+                                                role="menuitem"
                                                 className={`compact-action-menu-item ${item.tags && item.tags.length > 0 ? "is-active" : ""}`}
                                                 onClick={(e) => {
                                                     setIsMoreMenuOpen(false);
@@ -2626,6 +2641,13 @@ const ClipboardItem = ({
                                     title={item.is_pinned ? t('unpin') : t('pin')}
                                 >
                                     {item.is_pinned ? <PinOff size={12} /> : <Pin size={12} />}
+                                </button>
+                                <button
+                                    className={`btn-icon ${item.is_favorite ? "active" : ""}`}
+                                    onClick={onToggleFavorite}
+                                    title={item.is_favorite ? t('unfavorite') : t('favorite')}
+                                >
+                                    <Star size={12} fill={item.is_favorite ? "currentColor" : "none"} />
                                 </button>
                                 <button
                                     className={`btn-icon ${item.tags && item.tags.length > 0 ? "active" : ""}`}

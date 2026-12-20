@@ -24,6 +24,8 @@ import {
   PictureInPicture2,
   Pin,
   PinOff,
+  Star,
+  Copy,
   Sparkles,
   StickyNote,
   Tag,
@@ -41,15 +43,32 @@ import DetailAnnotationEditor from "./DetailAnnotationEditor";
 import type { AiDetail } from "../../../shared/hooks/useAiActions";
 import {
   getPluginState,
+  renderPluginPanel,
   runPluginAction,
   subscribePlugins,
+  type PluginPanel,
 } from "../../plugins/pluginEngine";
+
+/** A plugin-registered panel; re-renders when the selected entry changes. */
+const PluginPanelView = ({ panel, item }: { panel: PluginPanel; item: ClipboardEntry }) => {
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (ref.current) void renderPluginPanel(panel, ref.current, item);
+  }, [panel, item]);
+  return (
+    <section className="detail-plugin-panel" aria-label={panel.title}>
+      <h4 className="detail-plugin-panel-title">{panel.title}</h4>
+      <div ref={ref} className="detail-plugin-panel-body" />
+    </section>
+  );
+};
 
 const DetailAIResult = lazy(() => import("./DetailAIResult"));
 
 export interface DetailPaneActions {
   paste: (item: ClipboardEntry) => void;
   togglePin: (event: MouseEvent, item: ClipboardEntry) => void;
+  toggleFavorite: (event: MouseEvent, item: ClipboardEntry) => void;
   setTagEditor: (item: ClipboardEntry, open: boolean) => void;
   setNoteEditor: (item: ClipboardEntry, open: boolean) => void;
   saveNote: (item: ClipboardEntry, note: string) => void;
@@ -220,6 +239,25 @@ const DetailActionBar = ({
       icon: item.is_pinned ? <PinOff size={14} /> : <Pin size={14} />,
       onClick: (e) => closeAndRun(() => actions.togglePin(e, item))
     },
+    {
+      id: "favorite",
+      label: item.is_favorite ? t("unfavorite") : t("favorite"),
+      active: !!item.is_favorite,
+      "aria-pressed": !!item.is_favorite,
+      icon: <Star size={14} fill={item.is_favorite ? "currentColor" : "none"} />,
+      onClick: (e) => closeAndRun(() => actions.toggleFavorite(e, item))
+    },
+    ...(["text", "code", "url", "link", "rich_text"].includes(item.content_type) ? [{
+      id: "copy_full",
+      label: t("copy_full_text"),
+      icon: <Copy size={14} />,
+      onClick: () => closeAndRun(() => {
+        // The list copy may be truncated; fetch the full text before copying.
+        void invoke<string>("get_clipboard_content", { id: item.id })
+          .then((full) => actions.copyAIText(full || item.content))
+          .catch(() => actions.copyAIText(item.content));
+      })
+    }] : []),
     {
       id: "tags",
       label: t("edit_tags"),
@@ -431,6 +469,7 @@ const ClipboardDetailPane = ({
   const originalItem = useMemo(() => item && aiDetail ? { ...item, ...aiDetail.original } : item, [item, aiDetail]);
   const fetchedText = useFullContent(originalItem, !isSensitiveHidden && !aiDetail);
   const text = aiDetail?.original.content ?? fetchedText;
+  const pluginPanels = useSyncExternalStore(subscribePlugins, getPluginState).panels;
   const [imageSize, setImageSize] = useState<{ id: number; w: number; h: number } | null>(null);
   const [imageFailedId, setImageFailedId] = useState<number | null>(null);
   const [appIcon, setAppIcon] = useState<string | null>(null);
@@ -609,6 +648,9 @@ const ClipboardDetailPane = ({
               onApply={() => actions.applyAI(item)} onDiscard={() => actions.discardAI(item)} />
           </Suspense>
         )}
+        {pluginPanels.map((panel) => (
+          <PluginPanelView key={panel.key} panel={panel} item={item} />
+        ))}
         {!!(item.tags?.length || item.note || isEditingTags || isEditingNote) && (
           <section className="detail-annotations" aria-label={t("detail_information")}>
             {!!item.tags?.length && !isEditingTags && (
