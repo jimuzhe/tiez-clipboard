@@ -538,6 +538,7 @@ async fn copy_to_clipboard_inner(
     delete_after_use: bool,
     paste_with_format: Option<bool>,
     move_to_top: Option<bool>,
+    content_override: Option<String>,
 ) -> AppResult<()> {
     // Without paste permission the item is still copied, so the user can press
     // Cmd+V themselves (what the permission prompt tells them); only the
@@ -574,6 +575,13 @@ async fn copy_to_clipboard_inner(
                 content_type = item.content_type.clone();
             }
         }
+    }
+    // A frontend plugin transformed the text: paste that instead of the
+    // stored original (id bookkeeping below still applies). Rich-text HTML
+    // no longer matches the transformed text, so it is dropped.
+    if let Some(transformed) = content_override {
+        content = transformed;
+        html_content = None;
     }
     content = with_current_entry_file(&app_handle, &content_type, content);
     if paste || paste_blocked {
@@ -683,6 +691,7 @@ pub async fn copy_to_clipboard(
     delete_after_use: bool,
     paste_with_format: Option<bool>,
     move_to_top: Option<bool>,
+    content_override: Option<String>,
 ) -> AppResult<()> {
     let _paste_guard = PASTE_LOCK.lock().await;
     copy_to_clipboard_inner(
@@ -696,6 +705,7 @@ pub async fn copy_to_clipboard(
         delete_after_use,
         paste_with_format,
         move_to_top,
+        content_override,
     )
     .await
 }
@@ -834,6 +844,7 @@ pub async fn paste_history_item_by_index(
         true,
         item.id,
         false,
+        None,
         None,
         None,
     )
