@@ -41,6 +41,13 @@ pub struct SettingsState {
     pub main_hotkey: Mutex<String>,
     pub monitors: Mutex<Vec<tauri::Monitor>>,
     pub sound_volume: Mutex<f64>,
+    /// "original" (default) or "long_text_file": paste long text entries as
+    /// a generated .txt file instead of the raw text.
+    pub paste_mode: Mutex<String>,
+    /// Character threshold for long_text_file mode (default 2000).
+    pub long_text_threshold_chars: AtomicU64,
+    /// Write text arriving via MQTT/WebDAV sync to the system clipboard.
+    pub sync_auto_copy: AtomicBool,
 }
 
 impl SettingsState {
@@ -80,6 +87,9 @@ impl SettingsState {
             main_hotkey,
             monitors: _,
             sound_volume,
+            paste_mode,
+            long_text_threshold_chars,
+            sync_auto_copy,
         } = fresh;
         self.deduplicate.store(deduplicate.into_inner(), Ordering::Relaxed);
         self.persistent.store(persistent.into_inner(), Ordering::Relaxed);
@@ -112,6 +122,9 @@ impl SettingsState {
         self.light_mode_idle_minutes.store(light_mode_idle_minutes.into_inner(), Ordering::Relaxed);
         *self.main_hotkey.lock().unwrap() = main_hotkey.into_inner().unwrap();
         *self.sound_volume.lock().unwrap() = sound_volume.into_inner().unwrap();
+        *self.paste_mode.lock().unwrap() = paste_mode.into_inner().unwrap();
+        self.long_text_threshold_chars.store(long_text_threshold_chars.into_inner(), Ordering::Relaxed);
+        self.sync_auto_copy.store(sync_auto_copy.into_inner(), Ordering::Relaxed);
     }
 }
 
