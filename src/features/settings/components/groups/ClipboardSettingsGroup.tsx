@@ -121,6 +121,18 @@ const ClipboardSettingsGroup = (props: ClipboardSettingsGroupProps) => {
         props.persistentLimit.toString()
     );
     const [maskSettingsOpen, setMaskSettingsOpen] = useState(false);
+    const [pasteMode, setPasteMode] = useState(
+        props.appSettings['app.paste_mode'] === 'long_text_file' ? 'long_text_file' : 'original'
+    );
+    const [longTextThreshold, setLongTextThreshold] = useState(
+        props.appSettings['app.long_text_threshold_chars'] || '2000'
+    );
+    useEffect(() => {
+        setPasteMode(props.appSettings['app.paste_mode'] === 'long_text_file' ? 'long_text_file' : 'original');
+        if (props.appSettings['app.long_text_threshold_chars']) {
+            setLongTextThreshold(props.appSettings['app.long_text_threshold_chars']);
+        }
+    }, [props.appSettings]);
     const [mainHotkeyHintOpen, setMainHotkeyHintOpen] = useState(false);
 
     useEffect(() => {
@@ -730,6 +742,49 @@ const ClipboardSettingsGroup = (props: ClipboardSettingsGroupProps) => {
                                 <option value="ctrl_v">{props.t('paste_method_ctrl_v')}</option>
                                 <option value="game_mode">{props.t('paste_method_game_mode')}</option>
                             </select>
+                        </div>
+                    )}
+                    <div className="setting-item">
+                        <props.LabelWithHint
+                            label={props.t('long_text_paste_mode')}
+                            hint={props.t('long_text_paste_mode_hint')}
+                            hintKey="long_text_paste_mode"
+                        />
+                        <select
+                            className="search-input settings-field settings-field--md"
+                            value={pasteMode}
+                            onChange={(e) => {
+                                const val = e.target.value;
+                                setPasteMode(val);
+                                props.saveAppSetting('paste_mode', val);
+                            }}
+                        >
+                            <option value="original">{props.t('long_text_paste_original')}</option>
+                            <option value="long_text_file">{props.t('long_text_paste_file')}</option>
+                        </select>
+                    </div>
+                    {pasteMode === 'long_text_file' && (
+                        <div className="setting-item is-child">
+                            <props.LabelWithHint
+                                label={props.t('long_text_threshold')}
+                                hint={props.t('long_text_threshold_hint')}
+                                hintKey="long_text_threshold"
+                            />
+                            <input
+                                className="search-input settings-field settings-field--md"
+                                type="number"
+                                min={1}
+                                value={longTextThreshold}
+                                onChange={(e) => setLongTextThreshold(e.target.value)}
+                                onBlur={() => {
+                                    const parsed = parseInt(longTextThreshold, 10);
+                                    const clamped = Number.isFinite(parsed)
+                                        ? Math.max(1, Math.min(10000000, parsed))
+                                        : 2000;
+                                    setLongTextThreshold(String(clamped));
+                                    props.saveAppSetting('long_text_threshold_chars', String(clamped));
+                                }}
+                            />
                         </div>
                     )}
                     {/* macOS cleanup: Removed Paste Method selection */}

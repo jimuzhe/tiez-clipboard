@@ -57,7 +57,7 @@ interface DiscoveredImportSource {
 }
 
 interface SupportedImportApp {
-    id: "maccy" | "ditto";
+    id: "maccy" | "ditto" | "quickclipboard";
     name: string;
     platform: string;
     summaryKey: string;
@@ -77,6 +77,15 @@ const allImportApps: SupportedImportApp[] = [
         chooseKey: "third_party_import_choose_maccy",
         fileTypeKey: "third_party_import_file_type_maccy",
         extensions: ["sqlite", "sqlite3"]
+    },
+    {
+        id: "quickclipboard",
+        name: "QuickClipboard",
+        platform: "Windows",
+        summaryKey: "third_party_import_summary_quickclipboard",
+        chooseKey: "third_party_import_choose_quickclipboard",
+        fileTypeKey: "third_party_import_file_type_quickclipboard",
+        extensions: ["zip", "db"]
     },
     {
         id: "ditto",
@@ -118,7 +127,7 @@ const DataSettingsGroup = ({
     const supportedApps = isMacPlatform()
         ? allImportApps.filter((app) => app.id === "maccy")
         : isWindowsPlatform()
-            ? allImportApps.filter((app) => app.id === "ditto")
+            ? allImportApps.filter((app) => app.id === "ditto" || app.id === "quickclipboard")
             : allImportApps;
 
     const format = (key: string, values: Record<string, string | number>) =>

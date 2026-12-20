@@ -1,4 +1,4 @@
-import type { ComponentType, ReactNode } from "react";
+import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import ConfigShareQr from "../ConfigShareQr";
@@ -71,7 +71,14 @@ const SyncSettingsGroup = ({
     setMqttNotificationEnabled,
     e2eKey,
     saveE2eKey
-}: SyncSettingsGroupProps) => (
+}: SyncSettingsGroupProps) => {
+    const [syncAutoCopy, setSyncAutoCopy] = useState(false);
+    useEffect(() => {
+        invoke<Record<string, string>>('get_settings')
+            .then((settings) => setSyncAutoCopy(settings['app.sync_auto_copy'] === 'true'))
+            .catch(console.error);
+    }, []);
+    return (
     <div className={`settings-group ${collapsed ? 'collapsed' : ''}`}>
         <button type="button" className="group-header" aria-expanded={!collapsed} onClick={onToggle}>
             <div className="group-header-title">
@@ -115,6 +122,24 @@ const SyncSettingsGroup = ({
                             const val = e.target.checked;
                             setMqttEnabled(val);
                             saveMqtt('mqtt_enabled', String(val));
+                        }}
+                    />
+                </div>
+                <div className="setting-item">
+                    <LabelWithHint
+                        label={t('sync_auto_copy')}
+                        hint={t('sync_auto_copy_hint')}
+                        hintKey="sync_auto_copy"
+                    />
+                    <SettingSwitch
+                        checked={syncAutoCopy}
+                        onChange={(e) => {
+                            const val = e.target.checked;
+                            setSyncAutoCopy(val);
+                            invoke('save_setting', {
+                                key: 'app.sync_auto_copy',
+                                value: String(val)
+                            }).catch(console.error);
                         }}
                     />
                 </div>
@@ -263,6 +288,7 @@ const SyncSettingsGroup = ({
             </div>
         )}
     </div>
-);
+    );
+};
 
 export default SyncSettingsGroup;
