@@ -545,6 +545,19 @@ body.split-view-active .main-content.is-split .history-item.compact.selected .it
   box-shadow: var(--shadow-xs);
 }
 
+.detail-plugin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.detail-plugin-actions .detail-action {
+  width: auto;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
 .detail-actions {
   display: flex;
   flex-wrap: nowrap;
