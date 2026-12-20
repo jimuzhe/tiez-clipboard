@@ -1,7 +1,6 @@
 name: Build Windows Portable
 
 on:
-  push:
   workflow_dispatch:
 
 concurrency:
@@ -52,7 +51,7 @@ jobs:
           $out = 'artifacts/portable'
           New-Item -ItemType Directory -Force -Path (Join-Path $out 'data') | Out-Null
           Copy-Item 'src-tauri/target/release/tiez-app.exe' -Destination (Join-Path $out 'tiez-app.exe') -Force
-          Set-Content -Path (Join-Path $out '说明.txt') -Encoding UTF8 -Value "TieZ 便携版（增强版）`r`n双击 tiez-app.exe 运行，data 文件夹保存你的数据，更新时保留 data 文件夹。`r`n导入 QuickClipboard：设置 → 数据管理 → 导入记录 → QuickClipboard，选导出 ZIP 或 quickclipboard.db。`r`n长文本转文件：设置 → 剪贴板设置 → 长文本粘贴，选「长文本转文件」。`r`n同步自动复制：设置 → 验证码同步 → 同步自动复制。"
+          Set-Content -Path (Join-Path $out '说明.txt') -Encoding UTF8 -Value "TieZ 便携版（增强版）`r`n双击 tiez-app.exe 运行，data 文件夹保存你的数据，更新时保留 data 文件夹。`r`n导入 QuickClipboard：设置 → 数据管理 → 导入记录 → QuickClipboard，选导出 ZIP 或 quickclipboard.db。`r`n长文本转文件：设置 → 剪贴板设置 → 长文本粘贴，选「长文本转文件」。`r`n同步自动复制：设置 → 验证码同步 → 同步自动复制。`r`n同步一键配置：设置 → 验证码同步 → 一键配置。`r`n插件：设置 → 插件，plugins 文件夹放 .js 插件启用即可。`r`n数据位置：设置 → 数据管理 → 数据位置，可选任意文件夹。"
           Compress-Archive -Path (Join-Path $out '*') -DestinationPath 'tiez-windows-portable.zip' -Force
 
       - name: Upload portable artifact
