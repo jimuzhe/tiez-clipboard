@@ -295,6 +295,8 @@ export const translations = {
 
         // Settings - MQTT
         mqtt_tutorial_hint: "不知道怎么填？查看教程。",
+        mqtt_preset_hint: "一键填入公共服务器（broker-cn.emqx.io，加密连接）、生成随机主题，并打开同步与同步自动复制。手机端填同样的服务器和主题即可。",
+        mqtt_preset_apply: "一键配置",
         view_tutorial: "查看教程",
         enable_sync: "启用同步",
         mqtt_protocol: "协议",
@@ -1260,6 +1262,8 @@ export const translations = {
 
         // Settings - MQTT
         mqtt_tutorial_hint: "Need help?",
+        mqtt_preset_hint: "Fill in the public broker (broker-cn.emqx.io over TLS), generate a random topic, and turn on sync plus sync auto-copy. Use the same server and topic on your phone.",
+        mqtt_preset_apply: "One-click setup",
         view_tutorial: "View Tutorial",
         enable_sync: "Enable Sync",
         mqtt_protocol: "Protocol",
@@ -2210,6 +2214,8 @@ export const translations = {
 
         // Settings - MQTT
         mqtt_tutorial_hint: "不知道怎麼填？查看教程。",
+        mqtt_preset_hint: "一鍵填入公共伺服器（broker-cn.emqx.io，加密連線）、生成隨機主題，並開啟同步與同步自動複製。手機端填同樣的伺服器和主題即可。",
+        mqtt_preset_apply: "一鍵配置",
         view_tutorial: "查看教程",
         enable_sync: "啟用同步",
         mqtt_protocol: "協定",
