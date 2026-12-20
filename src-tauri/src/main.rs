@@ -290,6 +290,7 @@ fn main() -> AppResult<()> {
             app::commands::get_release_build_info,
             app::commands::check_beta_update,
             app::commands::toggle_clipboard_pin,
+            app::commands::toggle_clipboard_favorite,
             app::commands::update_tags,
             app::commands::update_entry_note,
             app::commands::add_manual_item,
