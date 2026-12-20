@@ -22,6 +22,7 @@ pub(super) struct ImportCandidate {
     pub sort_at: i64,
     pub source_app: String,
     pub is_pinned: bool,
+    pub is_favorite: bool,
     pub pinned_order: i64,
     pub tags: Vec<String>,
     pub note: String,
@@ -342,6 +343,13 @@ where
                 .get_entry_by_content(&candidate.content, Some(&candidate.content_type))
                 .unwrap_or(None);
             if let Some(existing_id) = duplicate {
+                // Re-importing after favorites existed only as pins: mark the
+                // existing entry as favorite instead of dropping the flag.
+                if candidate.is_favorite {
+                    if let Err(error) = repo.toggle_favorite(existing_id, true) {
+                        add_warning(&mut report, format!("重复条目的收藏标记失败：{error}"));
+                    }
+                }
                 if let Err(error) =
                     write_structured_metadata(&destination, existing_id, &metadata, true)
                 {
@@ -373,6 +381,7 @@ where
                 sort_at: candidate.sort_at,
                 preview,
                 is_pinned: candidate.is_pinned,
+                is_favorite: candidate.is_favorite,
                 tags: candidate.tags,
                 note: candidate.note,
                 use_count: candidate.use_count,

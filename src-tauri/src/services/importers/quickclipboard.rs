@@ -419,8 +419,9 @@ fn candidate_from_row(row: &QcRow, source: &PreparedSource, fallback_time: i64) 
                 .filter(|value| !value.is_empty())
                 .unwrap_or("QuickClipboard")
                 .to_string(),
-            is_pinned: row.is_pinned || row.is_favorite,
-            pinned_order: if row.is_pinned || row.is_favorite {
+            is_pinned: row.is_pinned,
+            is_favorite: row.is_favorite,
+            pinned_order: if row.is_pinned {
                 // QuickClipboard sorts item_order DESC; keep that relative order.
                 sort_at.saturating_add(row.item_order)
             } else {

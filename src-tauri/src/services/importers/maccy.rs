@@ -482,6 +482,7 @@ fn candidate(
             item.application.trim().to_string()
         },
         is_pinned,
+        is_favorite: false,
         pinned_order: if is_pinned { sort_at } else { 0 },
         tags: Vec::new(),
         note: String::new(),
