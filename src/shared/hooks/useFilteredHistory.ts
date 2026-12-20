@@ -60,7 +60,7 @@ export const useFilteredHistory = ({
     const parsed = parseSearchQuery(search);
 
     const filtered = history.filter((item) => {
-      if (typeFilter && item.content_type !== typeFilter) {
+      if (typeFilter === "favorite" ? !item.is_favorite : typeFilter && item.content_type !== typeFilter) {
         return false;
       }
 

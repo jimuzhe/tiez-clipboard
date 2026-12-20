@@ -55,6 +55,7 @@ interface UseClipboardItemRendererOptions {
   setRevealedIds: Dispatch<SetStateAction<Set<number>>>;
   openContent: (item: ClipboardEntry) => void;
   togglePin: (event: MouseEvent, id: number, isPinned: boolean) => void;
+  toggleFavorite: (event: MouseEvent, id: number, isFavorite: boolean) => void;
   deleteEntry: (event: MouseEvent, id: number) => void;
   setEditingTagsId: Dispatch<SetStateAction<number | null>>;
   setEditingNoteId: Dispatch<SetStateAction<number | null>>;
@@ -110,6 +111,7 @@ export const useClipboardItemRenderer = ({
   setRevealedIds,
   openContent,
   togglePin,
+  toggleFavorite,
   deleteEntry,
   setEditingTagsId,
   setEditingNoteId,
@@ -180,6 +182,7 @@ export const useClipboardItemRenderer = ({
             openContent(item);
           }}
           onTogglePin={(e) => togglePin(e, item.id, item.is_pinned)}
+          onToggleFavorite={(e) => toggleFavorite(e, item.id, !!item.is_favorite)}
           onDelete={(e) => deleteEntry(e, item.id)}
           onToggleTagEditor={(e) => {
             e.stopPropagation();
@@ -283,6 +286,7 @@ export const useClipboardItemRenderer = ({
       setRevealedIds,
       openContent,
       togglePin,
+      toggleFavorite,
       deleteEntry,
       setEditingTagsId,
       setEditingNoteId,

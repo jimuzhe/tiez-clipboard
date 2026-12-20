@@ -240,6 +240,23 @@ export const useClipboardActions = ({
     [pushToast, setHistory, t]
   );
 
+  const toggleFavorite = useCallback(
+    async (e: ReactMouseEvent, id: number, currentFavorite: boolean) => {
+      e.stopPropagation();
+      try {
+        await invoke("toggle_clipboard_favorite", { id, isFavorite: !currentFavorite });
+        setHistory((prev) =>
+          prev.map((item) =>
+            item.id === id ? { ...item, is_favorite: !currentFavorite } : item
+          )
+        );
+      } catch (err) {
+        pushToast(failureText(currentFavorite ? t("unfavorite_failed") : t("favorite_failed"), err), 3000);
+      }
+    },
+    [pushToast, setHistory, t]
+  );
+
   const handleUpdateTags = useCallback(
     async (id: number, newTags: string[]) => {
       try {
@@ -289,6 +306,7 @@ export const useClipboardActions = ({
     deleteEntry,
     deleteEntryById,
     togglePin,
+    toggleFavorite,
     handleUpdateTags,
     handleUpdateNote
   };
