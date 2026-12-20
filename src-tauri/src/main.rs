@@ -303,6 +303,7 @@ fn main() -> AppResult<()> {
             app::commands::get_file_size,
             app::commands::get_image_thumbnail,
             app::commands::get_video_thumbnail,
+            app::commands::export_text_file,
             app::commands::save_file_copy,
             app::commands::save_file_batch,
             services::file_transfer::send_chat_message,
