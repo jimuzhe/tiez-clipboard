@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, emit } from "@tauri-apps/api/event";
 import type { ClipboardEntry } from "../../shared/types";
 
 /**
@@ -11,10 +12,18 @@ import type { ClipboardEntry } from "../../shared/types";
  *   TieZ.onPaste((text, item) => newText | undefined)
  *   TieZ.onCopy((text, item) => newText | undefined)
  *   TieZ.registerAction({ id, label, run(item, api) })
+ *   TieZ.registerPanel({ id, title, render(container, item, api) })
+ *   TieZ.onSelect((item, api) => {})
+ *   TieZ.storage.get/set/remove(key[, value])   (per-plugin, persisted)
+ *   TieZ.addSetting({ key, label, type: 'toggle'|'text', default })
+ *   TieZ.getSetting(key)
+ *   TieZ.getItems(limit, offset, contentType?) / TieZ.searchItems(term, limit)
+ *   TieZ.invoke(cmd, args) / TieZ.listen(event, fn) / TieZ.emit(event, payload)
  *
- * Plugins are trusted local code the user placed there themselves — they run
- * with the page's privileges, so only enable plugins you wrote or reviewed.
- * The API intentionally exposes no file/network access of its own.
+ * Plugins are trusted local code the user placed there themselves and run
+ * with the SAME privileges as the app itself: full backend command access,
+ * window/document/fetch/localStorage globals, network. Only enable plugins
+ * you wrote or reviewed. See PLUGINS.md for the full command list.
  */
 
 export interface PluginInfo {
@@ -39,12 +48,40 @@ export type PluginTransform = (
   item: PluginItemMeta
 ) => string | undefined | Promise<string | undefined>;
 
+export interface PluginStorage {
+  get: (key: string) => Promise<unknown>;
+  set: (key: string, value: unknown) => Promise<void>;
+  remove: (key: string) => Promise<void>;
+}
+
+export interface PluginPanel {
+  key: string;
+  pluginName: string;
+  id: string;
+  title: string;
+  render: (container: HTMLElement, item: ClipboardEntry | null, api: PluginActionApi) => void | Promise<void>;
+}
+
+export interface PluginSettingDef {
+  pluginFile: string;
+  pluginName: string;
+  key: string;
+  label: string;
+  type: "toggle" | "text";
+  defaultValue: boolean | string;
+}
+
 export interface PluginActionApi {
   /** Full text of an entry (fetches it when the list copy is truncated). */
   getText: (item: ClipboardEntry) => Promise<string>;
   copyText: (text: string) => Promise<void>;
   pasteText: (text: string) => Promise<void>;
   toast: (message: string) => void;
+  getItems: (limit?: number, offset?: number, contentType?: string) => Promise<ClipboardEntry[]>;
+  searchItems: (term: string, limit?: number) => Promise<ClipboardEntry[]>;
+  invoke: typeof invoke;
+  listen: typeof listen;
+  emit: typeof emit;
 }
 
 export interface PluginAction {
@@ -62,15 +99,18 @@ export interface PluginState {
   /** fileName -> load error message */
   errors: Record<string, string>;
   actions: PluginAction[];
+  panels: PluginPanel[];
+  settingDefs: PluginSettingDef[];
   loaded: boolean;
 }
 
 const ENABLED_SETTING_KEY = "app.plugins_enabled";
 export const TEXT_CONTENT_TYPES = new Set(["text", "code", "url", "link", "rich_text"]);
 
-let state: PluginState = { plugins: [], enabled: [], errors: {}, actions: [], loaded: false };
+let state: PluginState = { plugins: [], enabled: [], errors: {}, actions: [], panels: [], settingDefs: [], loaded: false };
 let pasteHooks: Array<{ plugin: string; fn: PluginTransform }> = [];
 let copyHooks: Array<{ plugin: string; fn: PluginTransform }> = [];
+let selectHooks: Array<{ plugin: string; fn: (item: ClipboardEntry | null, api: PluginActionApi) => void | Promise<void> }> = [];
 const listeners = new Set<() => void>();
 let toastHandler: ((message: string) => void) | null = null;
 
@@ -136,14 +176,69 @@ const actionApi: PluginActionApi = {
     });
   },
   toast: (message) => toastHandler?.(String(message)),
+  getItems: (limit = 50, offset = 0, contentType?: string) =>
+    invoke<ClipboardEntry[]>("get_clipboard_history", {
+      limit, offset, contentType: contentType || undefined, sortMode: undefined,
+    }),
+  searchItems: (term, limit = 50) =>
+    invoke<ClipboardEntry[]>("search_clipboard_history", {
+      searchTerm: term, limit, tagOnly: false, noteOnly: false,
+    }),
+  invoke,
+  listen,
+  emit,
+};
+
+export const getPluginActionApi = () => actionApi;
+
+/** Per-plugin persisted storage, isolated by file name, in app settings. */
+const makeStorage = (fileName: string): PluginStorage => {
+  const settingKey = `app.plugin_data.${fileName}`;
+  const readAll = async (): Promise<Record<string, unknown>> => {
+    try {
+      const settings = await invoke<Record<string, string>>("get_settings");
+      const parsed = JSON.parse(settings[settingKey] || "{}");
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  };
+  const writeAll = async (data: Record<string, unknown>) => {
+    await invoke("save_setting", { key: settingKey, value: JSON.stringify(data) });
+  };
+  return {
+    get: async (key) => (await readAll())[key],
+    set: async (key, value) => {
+      const data = await readAll();
+      data[key] = value;
+      await writeAll(data);
+    },
+    remove: async (key) => {
+      const data = await readAll();
+      delete data[key];
+      await writeAll(data);
+    },
+  };
+};
+
+/** Read/write a plugin setting value (used by the settings UI). */
+export const getPluginSettingValue = async (def: PluginSettingDef) => {
+  const value = await makeStorage(def.pluginFile).get(`setting:${def.key}`);
+  return value === undefined ? def.defaultValue : value;
+};
+export const setPluginSettingValue = async (def: PluginSettingDef, value: boolean | string) => {
+  await makeStorage(def.pluginFile).set(`setting:${def.key}`, value);
 };
 
 /** (Re)scan the plugins folder and execute every enabled plugin. */
 export const loadPlugins = async (): Promise<PluginState> => {
   pasteHooks = [];
   copyHooks = [];
+  selectHooks = [];
   const errors: Record<string, string> = {};
   const actions: PluginAction[] = [];
+  const panels: PluginPanel[] = [];
+  const settingDefs: PluginSettingDef[] = [];
   let plugins: PluginInfo[] = [];
   let enabled: string[] = [];
   try {
@@ -152,7 +247,7 @@ export const loadPlugins = async (): Promise<PluginState> => {
     const settings = await invoke<Record<string, string>>("get_settings");
     enabled = parseEnabled(settings[ENABLED_SETTING_KEY]);
   } catch (err) {
-    state = { plugins, enabled, errors: { "": String(err) }, actions, loaded: true };
+    state = { plugins, enabled, errors: { "": String(err) }, actions, panels, settingDefs, loaded: true };
     notify();
     return state;
   }
@@ -179,6 +274,44 @@ export const loadPlugins = async (): Promise<PluginState> => {
           });
         },
         toast: actionApi.toast,
+        registerPanel: (panel: { id: string; title: string; render: PluginPanel["render"] }) => {
+          if (!panel || typeof panel.render !== "function" || !panel.title) return;
+          panels.push({
+            key: `${plugin.fileName}:${panel.id || panel.title}`,
+            pluginName: plugin.name,
+            id: String(panel.id || panel.title),
+            title: String(panel.title),
+            render: panel.render,
+          });
+        },
+        onSelect: (fn: (item: ClipboardEntry | null, api: PluginActionApi) => void | Promise<void>) => {
+          if (typeof fn === "function") selectHooks.push({ plugin: plugin.name, fn });
+        },
+        storage: makeStorage(plugin.fileName),
+        addSetting: (def: { key: string; label: string; type?: string; default?: boolean | string }) => {
+          if (!def || !def.key || !def.label) return;
+          const type = def.type === "text" ? "text" : "toggle";
+          settingDefs.push({
+            pluginFile: plugin.fileName,
+            pluginName: plugin.name,
+            key: String(def.key),
+            label: String(def.label),
+            type,
+            defaultValue: def.default ?? (type === "toggle" ? false : ""),
+          });
+        },
+        getSetting: async (key: string) => {
+          const def = settingDefs.find(
+            (d) => d.pluginFile === plugin.fileName && d.key === key
+          );
+          const value = await makeStorage(plugin.fileName).get(`setting:${key}`);
+          return value === undefined ? def?.defaultValue : value;
+        },
+        getItems: actionApi.getItems,
+        searchItems: actionApi.searchItems,
+        invoke,
+        listen,
+        emit,
       };
       // Trusted local code (see header). Function scope keeps plugin globals
       // out of the app's module scope; it is not a security sandbox.
@@ -189,7 +322,7 @@ export const loadPlugins = async (): Promise<PluginState> => {
     }
   }
 
-  state = { plugins, enabled, errors, actions, loaded: true };
+  state = { plugins, enabled, errors, actions, panels, settingDefs, loaded: true };
   notify();
   return state;
 };
@@ -236,5 +369,35 @@ export const runPluginAction = async (action: PluginAction, item: ClipboardEntry
   } catch (err) {
     console.error(`[plugin:${action.pluginName}] action ${action.id} failed`, err);
     toastHandler?.(`${action.label}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+};
+
+/** Fire onSelect hooks; errors are isolated per plugin. */
+export const notifyPluginSelect = (item: ClipboardEntry | null) => {
+  for (const hook of selectHooks) {
+    try {
+      void Promise.resolve(hook.fn(item, actionApi)).catch((err) =>
+        console.error(`[plugin:${hook.plugin}] onSelect failed`, err)
+      );
+    } catch (err) {
+      console.error(`[plugin:${hook.plugin}] onSelect failed`, err);
+    }
+  }
+};
+
+export const hasSelectHooks = () => selectHooks.length > 0;
+
+/** Render a plugin panel into a container; errors show in place. */
+export const renderPluginPanel = async (
+  panel: PluginPanel,
+  container: HTMLElement,
+  item: ClipboardEntry | null
+) => {
+  container.innerHTML = "";
+  try {
+    await panel.render(container, item, actionApi);
+  } catch (err) {
+    console.error(`[plugin:${panel.pluginName}] panel ${panel.id} failed`, err);
+    container.textContent = `${panel.title}: ${err instanceof Error ? err.message : String(err)}`;
   }
 };
