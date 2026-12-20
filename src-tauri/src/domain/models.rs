@@ -23,6 +23,9 @@ pub struct ClipboardEntry {
     pub sort_at: i64,
     pub preview: String,
     pub is_pinned: bool,
+    /// Starred by the user; independent of pinning (pin = stay on top).
+    #[serde(default)]
+    pub is_favorite: bool,
     #[serde(default)]
     pub tags: Vec<String>,
     /// Free-text remark on this entry (not a category tag).
