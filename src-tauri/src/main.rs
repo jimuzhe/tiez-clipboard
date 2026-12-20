@@ -256,6 +256,7 @@ fn main() -> AppResult<()> {
             app::commands::open_file_with_default_app,
             app::commands::open_file_location,
             app::commands::set_data_path,
+            app::commands::reset_data_path,
             app::commands::toggle_autostart,
             app::commands::is_autostart_enabled,
             app::commands::toggle_elevated_autostart,
