@@ -225,6 +225,27 @@ pub fn save_setting(
                 .hide_dock_icon
                 .store(value == "true", Ordering::Relaxed);
         }
+        "app.paste_mode" => {
+            if let Ok(mut guard) = settings_state.paste_mode.lock() {
+                *guard = if value == "long_text_file" {
+                    "long_text_file".to_string()
+                } else {
+                    "original".to_string()
+                };
+            }
+        }
+        "app.long_text_threshold_chars" => {
+            if let Ok(chars) = value.parse::<u64>() {
+                settings_state
+                    .long_text_threshold_chars
+                    .store(chars.clamp(1, 10_000_000), Ordering::Relaxed);
+            }
+        }
+        "app.sync_auto_copy" => {
+            settings_state
+                .sync_auto_copy
+                .store(value == "true", Ordering::Relaxed);
+        }
         _ => {}
     }
 
