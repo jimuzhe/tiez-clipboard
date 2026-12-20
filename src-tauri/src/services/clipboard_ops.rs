@@ -2184,6 +2184,7 @@ fn paste_latest(app_handle: tauri::AppHandle, with_format: bool) {
                     delete_after, // delete_after_use
                     Some(with_format),
                     None,
+                    None,
                 )
                 .await;
             }
