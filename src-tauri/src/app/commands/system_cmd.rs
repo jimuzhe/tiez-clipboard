@@ -799,12 +799,23 @@ pub fn check_is_admin() -> bool {
 
 #[tauri::command]
 pub fn set_data_path(app_handle: AppHandle, new_path: String) -> AppResult<()> {
-    // Moving it would be undone at the next start (see portable_data_dir).
-    if crate::app::setup::portable_data_dir().is_some() {
-        return Err(AppError::Validation(
-            "便携版的数据保存在程序旁的 data 文件夹，不能更换位置。".to_string(),
-        ));
-    }
+    migrate_data_path(&app_handle, &new_path, false)
+}
+
+/// Move data back to the default location (portable data folder next to the
+/// exe when present, otherwise AppData) and clear the pointer/redirect.
+#[tauri::command]
+pub fn reset_data_path(app_handle: AppHandle) -> AppResult<()> {
+    let default_dir = match crate::app::setup::portable_data_dir() {
+        Some(dir) => dir,
+        None => crate::app::setup::default_app_data_dir(app_handle.path())
+            .map_err(AppError::from)?,
+    };
+    std::fs::create_dir_all(&default_dir).map_err(AppError::from)?;
+    migrate_data_path(&app_handle, &default_dir.to_string_lossy(), true)
+}
+
+fn migrate_data_path(app_handle: &AppHandle, new_path: &str, resetting: bool) -> AppResult<()> {
     let clean_path = new_path.trim().to_string();
     let new_data_path = std::path::Path::new(&clean_path);
     if !new_data_path.exists() {
@@ -826,6 +837,31 @@ pub fn set_data_path(app_handle: AppHandle, new_path: String) -> AppResult<()> {
     let old_path_buf = app_handle.state::<AppDataDir>().0.lock().unwrap().clone();
     if std::fs::canonicalize(&old_path_buf).ok() == std::fs::canonicalize(new_data_path).ok() {
         return Ok(());
+    }
+    if new_data_path.join("clipboard.db").exists() {
+        return Err(AppError::Validation(
+            "目标文件夹已有 TieZ 数据（clipboard.db），为避免覆盖已中止。请选择空文件夹。".into(),
+        ));
+    }
+    // The pointer file next to the exe must be writable before we move
+    // anything; otherwise the next start would fall back to the old folder.
+    if !resetting {
+        if let Some(pointer) = crate::app::setup::data_dir_pointer_file() {
+            let probe = pointer.with_extension("txt.probe");
+            std::fs::write(&probe, b"").map_err(|e| {
+                AppError::Validation(format!(
+                    "程序所在文件夹不可写，无法保存数据位置设置：{e}"
+                ))
+            })?;
+            let _ = std::fs::remove_file(&probe);
+        }
+    }
+    // Flush the WAL into the main DB so the moved files are consistent.
+    let old_db = old_path_buf.join("clipboard.db");
+    if old_db.exists() {
+        if let Ok(conn) = Connection::open(&old_db) {
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        }
     }
     // Keep the original key recoverable and refuse to merge different key stores.
     for name in ["master.key", "master.key.dpapi"] {
@@ -853,7 +889,7 @@ pub fn set_data_path(app_handle: AppHandle, new_path: String) -> AppResult<()> {
 
     // 1. Migrate data folders if they exist in the OLD path
     {
-        for folder in ["attachments", "emoji_favorites"] {
+        for folder in ["attachments", "emoji_favorites", "plugins", "paste_files", "themes", "backups"] {
             let old_folder = old_path_buf.join(folder);
             let new_folder = new_data_path.join(folder);
 
@@ -915,7 +951,17 @@ pub fn set_data_path(app_handle: AppHandle, new_path: String) -> AppResult<()> {
     }
 
     let redirect_file = config_dir.join("datapath.txt");
-    std::fs::write(&redirect_file, &clean_path).map_err(AppError::from)?;
+    if resetting {
+        let _ = std::fs::remove_file(&redirect_file);
+        if let Some(pointer) = crate::app::setup::data_dir_pointer_file() {
+            let _ = std::fs::remove_file(pointer);
+        }
+    } else {
+        std::fs::write(&redirect_file, &clean_path).map_err(AppError::from)?;
+        if let Some(pointer) = crate::app::setup::data_dir_pointer_file() {
+            std::fs::write(&pointer, &clean_path).map_err(AppError::from)?;
+        }
+    }
 
     Ok(())
 }
