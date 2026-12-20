@@ -931,6 +931,7 @@ pub async fn register_received_file(
             sort_at: timestamp,
             preview,
             is_pinned: false,
+            is_favorite: false,
             tags: Vec::new(),
             note: String::new(),
             use_count: 0,
