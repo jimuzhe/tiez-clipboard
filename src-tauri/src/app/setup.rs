@@ -222,12 +222,30 @@ fn resolve_data_dir(app: &App) -> Result<std::path::PathBuf, Box<dyn std::error:
         app_dir = portable_data;
     }
 
+    // A data folder chosen in settings (pointer file next to the exe) wins
+    // over both the AppData redirect and the portable data folder.
+    if let Some(custom) = pointer_file_data_dir() {
+        app_dir = custom;
+    }
+
     std::fs::create_dir_all(&app_dir)?;
     Ok(app_dir)
 }
 
 /// Portable mode: a `data` folder next to the executable holds the data, and
 /// always wins over a data folder chosen in settings.
+/// Pointer file next to the executable naming a user-chosen data folder.
+pub(crate) fn data_dir_pointer_file() -> Option<std::path::PathBuf> {
+    let exe_path = std::env::current_exe().ok()?;
+    Some(exe_path.parent()?.join("tiez-data-dir.txt"))
+}
+
+pub(crate) fn pointer_file_data_dir() -> Option<std::path::PathBuf> {
+    let content = std::fs::read_to_string(data_dir_pointer_file()?).ok()?;
+    let path = std::path::PathBuf::from(content.trim());
+    (path.is_absolute() && path.is_dir()).then_some(path)
+}
+
 pub(crate) fn portable_data_dir() -> Option<std::path::PathBuf> {
     let exe_path = std::env::current_exe().ok()?;
     let portable_data = exe_path.parent()?.join("data");
