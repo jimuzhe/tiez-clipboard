@@ -1674,6 +1674,7 @@ mod tests {
             sort_at: 0,
             preview: preview.to_string(),
             is_pinned: false,
+            is_favorite: false,
             tags: vec![],
             note: String::new(),
             use_count: 0,

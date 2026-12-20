@@ -183,6 +183,7 @@ impl PipelineStage for DiscoveryStage {
             sort_at: ctx.timestamp,
             preview,
             is_pinned: false,
+            is_favorite: false,
             tags: Vec::new(),
             note: String::new(),
             use_count: 0,
