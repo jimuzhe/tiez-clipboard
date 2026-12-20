@@ -110,6 +110,41 @@ const SyncSettingsGroup = ({
                         {t('view_tutorial')}
                     </button>
                 </div>
+                <div className="settings-notice settings-notice--action">
+                    <span>{t('mqtt_preset_hint')}</span>
+                    <button
+                        type="button"
+                        className="settings-action-button settings-action-button--small"
+                        onClick={() => {
+                            // One-click preset from the tutorial: public EMQX broker
+                            // over TLS, a hard-to-guess topic, sync + auto-copy on.
+                            const topic = mqttTopic.trim() && mqttTopic.trim() !== 'tiez/tiez_test'
+                                ? mqttTopic.trim()
+                                : `tiez/${crypto.randomUUID().replace(/-/g, '')}`;
+                            setMqttProtocol('mqtts://');
+                            saveMqtt('mqtt_protocol', 'mqtts://');
+                            invoke('save_setting', { key: 'mqtt_ssl', value: 'true' }).catch(console.error);
+                            setMqttServer('broker-cn.emqx.io');
+                            saveMqtt('mqtt_server', 'broker-cn.emqx.io');
+                            setMqttPort('8883');
+                            saveMqtt('mqtt_port', '8883');
+                            setMqttUser('');
+                            saveMqtt('mqtt_username', '');
+                            setMqttPass('');
+                            saveMqtt('mqtt_password', '');
+                            setMqttTopic(topic);
+                            saveMqtt('mqtt_topic', topic);
+                            setMqttNotificationEnabled(true);
+                            saveMqtt('mqtt_notification_enabled', 'true');
+                            setSyncAutoCopy(true);
+                            invoke('save_setting', { key: 'app.sync_auto_copy', value: 'true' }).catch(console.error);
+                            setMqttEnabled(true);
+                            saveMqtt('mqtt_enabled', 'true');
+                        }}
+                    >
+                        {t('mqtt_preset_apply')}
+                    </button>
+                </div>
                 <div className="setting-item">
                     <div className="item-label-group">
                         <span className="item-label">{t('enable_sync')}</span>
