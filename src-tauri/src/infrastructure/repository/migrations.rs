@@ -440,6 +440,19 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
         conn.execute("INSERT INTO schema_migrations (version) VALUES (20)", [])?;
     }
 
+    // Migration 21: favorites (starred entries), independent of pinning.
+    if current_version < 21 {
+        if has_column(conn, "clipboard_history", "id")?
+            && !has_column(conn, "clipboard_history", "is_favorite")?
+        {
+            conn.execute(
+                "ALTER TABLE clipboard_history ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (21)", [])?;
+    }
+
     Ok(())
 }
 

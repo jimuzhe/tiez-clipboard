@@ -306,7 +306,7 @@ impl TagRepository for SqliteTagRepository {
     fn get_entries_by_tag(&self, tag: &str) -> Result<Vec<ClipboardEntry>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn.prepare(
-            "SELECT ch.id, ch.content_type, ch.content, ch.html_content, ch.source_app, ch.sort_at, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.note, ch.created_at, ch.last_used_at, ch.sort_at
+            "SELECT ch.id, ch.content_type, ch.content, ch.html_content, ch.source_app, ch.sort_at, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path, ch.note, ch.created_at, ch.last_used_at, ch.sort_at, ch.is_favorite
              FROM clipboard_history ch
              INNER JOIN entry_tags et ON ch.id = et.entry_id
              WHERE et.tag = ? 
@@ -336,6 +336,7 @@ impl TagRepository for SqliteTagRepository {
                     sort_at: row.get(16).unwrap_or_else(|_| row.get(5).unwrap_or(0)),
                     preview,
                     is_pinned: row.get::<_, i32>(7)? == 1,
+                    is_favorite: row.get::<_, i32>(17).unwrap_or(0) == 1,
                     tags,
                     use_count: row.get(9).unwrap_or(0),
                     is_external: row.get::<_, i32>(10)? == 1,
