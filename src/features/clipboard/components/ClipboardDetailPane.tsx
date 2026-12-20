@@ -8,6 +8,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ButtonHTMLAttributes,
   type MouseEvent,
   type ReactNode
@@ -38,6 +39,11 @@ import { openPinStickerWindow } from "../lib/pinStickerControls";
 import TextFilePreview, { isTextPreviewable } from "./TextFilePreview";
 import DetailAnnotationEditor from "./DetailAnnotationEditor";
 import type { AiDetail } from "../../../shared/hooks/useAiActions";
+import {
+  getPluginState,
+  runPluginAction,
+  subscribePlugins,
+} from "../../plugins/pluginEngine";
 
 const DetailAIResult = lazy(() => import("./DetailAIResult"));
 
@@ -177,6 +183,7 @@ const DetailActionBar = ({
   isAIProcessing
 }: DetailActionBarProps) => {
   const [popover, setPopover] = useState<{ id: number; type: "ai" | "more" } | null>(null);
+  const pluginActions = useSyncExternalStore(subscribePlugins, getPluginState).actions;
   const toolbarRef = useRef<HTMLDivElement>(null);
   const popoverId = useId();
   // Pressing a pane button already closes an open editor before `click`
@@ -382,6 +389,21 @@ const DetailActionBar = ({
           <span>{pasteLabel}</span>
         </button>
       </div>
+      {pluginActions.length > 0 && (
+        <div className="detail-plugin-actions" role="group" aria-label={t("plugin_actions")}>
+          {pluginActions.map((action) => (
+            <button
+              key={action.key}
+              type="button"
+              className="btn-icon detail-action"
+              title={`${action.pluginName}: ${action.label}`}
+              onClick={() => closeAndRun(() => void runPluginAction(action, item))}
+            >
+              <span>{action.label}</span>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 };
