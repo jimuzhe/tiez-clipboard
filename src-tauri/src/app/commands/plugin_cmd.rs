@@ -201,6 +201,30 @@ TieZ.registerAction({
 });
 "#,
     ),
+    (
+        "word-count-panel.js",
+        r#"// @name 字数统计面板
+// @version 1.0.0
+// @description 详情区面板：统计选中文本的字数/行数，并记住打开次数
+// @author TieZ 示例
+TieZ.addSetting({ key: "show_lines", label: "显示行数", type: "toggle", default: true });
+TieZ.registerPanel({
+  id: "word-count",
+  title: "字数统计",
+  render: async (container, item, api) => {
+    const count = ((await TieZ.storage.get("open_count")) || 0) + 1;
+    await TieZ.storage.set("open_count", count);
+    const showLines = await TieZ.getSetting("show_lines");
+    const text = item ? await api.getText(item) : "";
+    const lines = text ? text.split(/\n/).length : 0;
+    container.innerHTML =
+      "<div>字符数：" + text.length + "</div>" +
+      (showLines ? "<div>行数：" + lines + "</div>" : "") +
+      "<div>面板打开次数：" + count + "</div>";
+  },
+});
+"#,
+    ),
 ];
 
 /// Write example plugins when the folder has no `.js` files yet.

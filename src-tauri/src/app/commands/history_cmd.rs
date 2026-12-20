@@ -164,7 +164,9 @@ pub fn history_page(
     let mut history = {
         merged_history_page(
             session_items.iter().filter(|item| {
-                content_type.as_deref().map_or(true, |ct| item.content_type == ct)
+                content_type.as_deref().map_or(true, |ct| {
+                    if ct == "favorite" { item.is_favorite } else { item.content_type == ct }
+                })
             }),
             &db_items,
             (offset - db_offset) as usize,
@@ -397,7 +399,7 @@ pub fn clear_clipboard_history(
 ) -> AppResult<()> {
     {
         let mut session_items = session.inner().0.lock().unwrap();
-        session_items.retain(|item| item.is_pinned || !item.tags.is_empty());
+        session_items.retain(|item| item.is_pinned || item.is_favorite || !item.tags.is_empty());
     }
     // Session-only images go as soon as their entry does (privacy).
     crate::services::clipboard::sweep_session_files(&app_handle);

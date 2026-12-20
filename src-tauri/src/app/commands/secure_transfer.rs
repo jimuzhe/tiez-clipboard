@@ -50,7 +50,7 @@ fn snapshot(conn: &rusqlite::Connection) -> Result<Archive, String> {
     let mut size = 0;
     while let Some(row) = rows.next().map_err(|_| "Cannot read history")? {
         let read = || -> rusqlite::Result<ClipboardEntry> { Ok(ClipboardEntry {
-            id: 0, content_type: row.get(0)?, content: row.get(1)?, preview: row.get(2)?, html_content: row.get(3)?, source_app: row.get(4)?, timestamp: row.get(5)?, created_at: row.get(6)?, last_used_at: row.get(7)?, sort_at: row.get(8)?, is_pinned: row.get(9)?, tags: serde_json::from_str(&row.get::<_, String>(10)?).map_err(|_| rusqlite::Error::InvalidQuery)?, note: row.get(11)?, use_count: row.get(12)?, is_external: row.get(13)?, pinned_order: row.get(14)?, source_app_path: None, file_preview_exists: false,
+            id: 0, content_type: row.get(0)?, content: row.get(1)?, preview: row.get(2)?, html_content: row.get(3)?, source_app: row.get(4)?, timestamp: row.get(5)?, created_at: row.get(6)?, last_used_at: row.get(7)?, sort_at: row.get(8)?, is_pinned: row.get(9)?, is_favorite: false, tags: serde_json::from_str(&row.get::<_, String>(10)?).map_err(|_| rusqlite::Error::InvalidQuery)?, note: row.get(11)?, use_count: row.get(12)?, is_external: row.get(13)?, pinned_order: row.get(14)?, source_app_path: None, file_preview_exists: false,
         }) };
         let mut entry = read().map_err(|_| "Invalid history record")?;
         // Fail closed even for excluded entries if any stored value is locked.
