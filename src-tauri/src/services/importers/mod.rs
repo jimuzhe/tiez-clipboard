@@ -1,5 +1,6 @@
 mod ditto;
 mod maccy;
+mod quickclipboard;
 
 use crate::domain::models::ClipboardEntry;
 use crate::infrastructure::repository::clipboard_repo::{
@@ -93,6 +94,7 @@ pub struct DiscoveredImportSource {
 pub fn discover_clipboard_import_sources() -> Vec<DiscoveredImportSource> {
     let mut seen = std::collections::HashSet::new();
     let importers: Vec<Box<dyn ClipboardImporter>> = vec![
+        Box::new(quickclipboard::QuickClipboardImporter),
         Box::new(ditto::DittoImporter),
         Box::new(maccy::MaccyImporter),
     ];
@@ -145,12 +147,42 @@ fn default_import_source_paths() -> Vec<std::path::PathBuf> {
     let program_files = std::env::var_os("ProgramFiles");
     let program_files_x86 = std::env::var_os("ProgramFiles(x86)");
     let chocolatey = std::env::var_os("ChocolateyInstall");
+    add(local.clone(), &["quickclipboard", "quickclipboard.db"]);
+    add(
+        roaming.clone(),
+        &["com.quickclipboard.app", "quickclipboard.db"],
+    );
     add(roaming, &["Ditto", "Ditto.db"]);
     add(local.clone(), &["Ditto_WindowsApp", "Ditto.db"]);
     add(local, &["Ditto_ChocolateyApp", "Ditto.db"]);
     add(program_files, &["Ditto", "Ditto.db"]);
     add(program_files_x86, &["Ditto", "Ditto.db"]);
     add(chocolatey, &["lib", "ditto", "tools", "Ditto.db"]);
+    // QuickClipboard keeps timestamped export ZIPs in its backups folder;
+    // offer the newest one (it carries the images the bare .db lacks).
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let backups = std::path::PathBuf::from(local)
+            .join("quickclipboard")
+            .join("backups");
+        if let Ok(entries) = std::fs::read_dir(&backups) {
+            let newest_zip = entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.extension()
+                        .and_then(|ext| ext.to_str())
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
+                })
+                .max_by_key(|path| {
+                    path.metadata()
+                        .and_then(|metadata| metadata.modified())
+                        .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
+                });
+            if let Some(zip) = newest_zip {
+                candidates.push(zip);
+            }
+        }
+    }
     candidates
 }
 
@@ -254,6 +286,7 @@ where
     }
 
     let importers: Vec<Box<dyn ClipboardImporter>> = vec![
+        Box::new(quickclipboard::QuickClipboardImporter),
         Box::new(ditto::DittoImporter),
         Box::new(maccy::MaccyImporter),
     ];
@@ -272,7 +305,7 @@ where
 
     let importer = selected.ok_or_else(|| {
         if probe_errors.is_empty() {
-            "无法识别该剪贴板数据库。目前支持 Ditto 数据库/导出文件和 Maccy Storage.sqlite。"
+            "无法识别该剪贴板数据库。目前支持 QuickClipboard 导出 ZIP/数据库、Ditto 数据库/导出文件和 Maccy Storage.sqlite。"
                 .to_string()
         } else {
             format!("无法读取剪贴板数据库：{}", probe_errors.join("；"))
