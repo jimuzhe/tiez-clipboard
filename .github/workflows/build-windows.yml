@@ -1,0 +1,64 @@
+name: Build Windows Portable
+
+on:
+  push:
+  workflow_dispatch:
+
+concurrency:
+  group: build-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Windows portable (x64)
+    runs-on: windows-latest
+    env:
+      TIEZ_PLATFORM: windows
+      TIEZ_RELEASE_CHANNEL: stable
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Apply app version
+        run: node scripts/apply-app-version.mjs windows
+
+      - name: Build portable exe
+        run: npx tauri build --no-bundle --features portable
+
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          $out = 'artifacts/portable'
+          New-Item -ItemType Directory -Force -Path (Join-Path $out 'data') | Out-Null
+          Copy-Item 'src-tauri/target/release/tiez-app.exe' -Destination (Join-Path $out 'tiez-app.exe') -Force
+          Set-Content -Path (Join-Path $out '说明.txt') -Encoding UTF8 -Value "TieZ 便携版（增强版）`r`n双击 tiez-app.exe 运行，data 文件夹保存你的数据，更新时保留 data 文件夹。`r`n导入 QuickClipboard：设置 → 数据管理 → 导入记录 → QuickClipboard，选导出 ZIP 或 quickclipboard.db。`r`n长文本转文件：设置 → 剪贴板设置 → 长文本粘贴，选「长文本转文件」。`r`n同步自动复制：设置 → 验证码同步 → 同步自动复制。"
+          Compress-Archive -Path (Join-Path $out '*') -DestinationPath 'tiez-windows-portable.zip' -Force
+
+      - name: Upload portable artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tiez-windows-portable
+          path: tiez-windows-portable.zip
+          if-no-files-found: error
+          retention-days: 30
