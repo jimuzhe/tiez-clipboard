@@ -49,6 +49,7 @@ export interface ClipboardItemProps {
   onToggleReveal: (e: MouseEvent) => void;
   onOpen: (e: MouseEvent) => void;
   onTogglePin: (e: MouseEvent) => void;
+  onToggleFavorite?: (e: MouseEvent) => void;
   onDelete: (e: MouseEvent) => void;
   onToggleTagEditor: (e: MouseEvent) => void;
   onToggleNoteEditor: (e: MouseEvent) => void;
