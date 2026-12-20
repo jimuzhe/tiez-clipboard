@@ -5,7 +5,7 @@ use serde_json;
 use serde_json::Value;
 use tauri::{AppHandle, Manager, State};
 
-fn open_path_in_file_manager(path: &std::path::Path) -> AppResult<()> {
+pub(crate) fn open_path_in_file_manager(path: &std::path::Path) -> AppResult<()> {
     if !path.exists() {
         return Err(AppError::Validation(format!(
             "Directory does not exist: {}",
