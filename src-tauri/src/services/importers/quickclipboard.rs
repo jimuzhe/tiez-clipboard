@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 const PAGE_SIZE: i64 = 250;
-const MAX_ZIP_ENTRIES: usize = 20_000;
+const MAX_EXTRACTED_FILES: usize = 500_000;
 const MAX_ZIP_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_ZIP_ENTRY_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
@@ -133,9 +133,8 @@ fn prepare_source(path: &Path) -> Result<PreparedSource, String> {
         .map_err(|error| format!("无法打开 {}：{error}", path.display()))?;
     let mut archive =
         zip::ZipArchive::new(file).map_err(|error| format!("不是有效的 ZIP 导出包：{error}"))?;
-    if archive.len() > MAX_ZIP_ENTRIES {
-        return Err("QuickClipboard 导出包文件数量过多".to_string());
-    }
+    // No cap on total entries: real exports carry tens of thousands of
+    // app-icon files we skip. Only extracted files are capped below.
 
     let temp_dir = std::env::temp_dir().join(format!(
         "tiez-quickclipboard-import-{}",
@@ -149,6 +148,7 @@ fn prepare_source(path: &Path) -> Result<PreparedSource, String> {
     };
 
     let mut total_bytes = 0u64;
+    let mut extracted_files = 0usize;
     let mut found_database = false;
     for index in 0..archive.len() {
         let mut entry = archive
@@ -170,6 +170,10 @@ fn prepare_source(path: &Path) -> Result<PreparedSource, String> {
         let is_image = lower.contains("clipboard_images/");
         if !is_database && !is_image {
             continue;
+        }
+        extracted_files += 1;
+        if extracted_files > MAX_EXTRACTED_FILES {
+            return Err("QuickClipboard 导出包中图片数量过多".to_string());
         }
         if entry.size() > MAX_ZIP_ENTRY_BYTES {
             return Err("QuickClipboard 导出包中有单个文件过大".to_string());
