@@ -12,13 +12,27 @@ const chat = [
 
 const proxyErrorPage = '<!DOCTYPE html><html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center><hr><center>nginx/1.24.0</center>' + '<!-- a padding to disable MSIE and Chrome friendly error page -->'.repeat(6) + '</body></html>';
 
-const tagItems = Array.from({ length: 14 }, (_, i) => ({ id: 70000 + i, content_type: 'text', content: `带标签的记录 ${i + 1}：会议纪要与待办事项`, preview: `带标签的记录 ${i + 1}：会议纪要与待办事项`, source_app: ['浏览器', '微信', '备忘录'][i % 3], timestamp: Date.now() - i * 3600000, is_pinned: false, tags: ['工作'], use_count: i % 4 }));
+const tagCounts = { 工作: 14, 设计: 6, 灵感: 9, 待办: 3, 代码片段: 21, 密码: 2, 旅行: 4, 读书笔记: 11, 账单: 5, 重要: 7, 会议: 8, 链接收藏: 13 };
+const tagItems = new Map(Object.entries(tagCounts).map(([tag, count], group) => [
+  tag,
+  Array.from({ length: count }, (_, i) => ({
+    id: 70000 + group * 100 + i, content_type: 'text', content: `带标签的记录 ${i + 1}：会议纪要与待办事项`,
+    preview: `带标签的记录 ${i + 1}：会议纪要与待办事项`, source_app: ['浏览器', '微信', '备忘录'][i % 3],
+    timestamp: Date.now() - i * 3600000, is_pinned: false, tags: [tag], use_count: i % 4,
+  })),
+]));
 export async function invoke(cmd: string, _args?: unknown): Promise<unknown> {
   // Audit/e2e-only: every call, so tests can assert what the UI asked the backend to do.
   ((globalThis as any).__invokeLog ??= []).push({ cmd, args: _args ?? null });
-  if (cmd === 'get_all_tags_info') return { 工作: 14, 设计: 6, 灵感: 9, 待办: 3, 代码片段: 21, 密码: 2, 旅行: 4, 读书笔记: 11, 账单: 5, 重要: 7, 会议: 8, 链接收藏: 13 };
+  if (cmd === 'get_all_tags_info') return Object.fromEntries([...tagItems].map(([tag, items]) => [tag, items.length]));
   if (cmd === 'get_tag_colors') return { 工作: '#4f7dff', 设计: '#ff85a1' };
-  if (cmd === 'get_tag_items') return tagItems;
+  if (cmd === 'get_tag_items') return tagItems.get((_args as { tag: string }).tag) ?? [];
+  if (cmd === 'delete_tag_entries') {
+    const { tag, ids } = _args as { tag: string; ids: number[] };
+    const selected = new Set(ids);
+    tagItems.set(tag, (tagItems.get(tag) ?? []).filter(item => !selected.has(item.id)));
+    return null;
+  }
   if (backendCommands[cmd]) return backendCommands[cmd]((_args ?? {}) as Record<string, unknown>);
   // Setters only push state into Rust; accepting them keeps the console clean.
   if (cmd.startsWith('set_')) return null;

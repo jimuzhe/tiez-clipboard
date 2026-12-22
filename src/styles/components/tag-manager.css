@@ -279,6 +279,25 @@ html.platform-macos .tag-manager-body:not(.is-split) .tag-manager-chip-row::-web
   gap: 4px;
 }
 
+.tag-manager-editor .advanced-editor-toolbar.manage-mode {
+  flex-wrap: wrap;
+}
+
+.tag-manager-editor .manage-mode .advanced-editor-heading {
+  flex-basis: 90px;
+  overflow-wrap: anywhere;
+}
+
+.tag-manager-editor .manage-mode .tag-manager-toolbar-actions {
+  flex-wrap: wrap;
+  flex-shrink: 1;
+}
+
+.tag-manager-sort-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
 .tag-manager-editor .advanced-rule-list.tag-manager-items {
   padding: 8px 10px 40px;
   min-width: 0;

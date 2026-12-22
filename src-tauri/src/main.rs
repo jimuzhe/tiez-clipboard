@@ -185,6 +185,7 @@ fn main() -> AppResult<()> {
             app::commands::import_secure_transfer,
             app::commands::search_clipboard_history,
             app::commands::delete_clipboard_entry,
+            app::commands::delete_tag_entries,
             app::commands::clear_clipboard_history,
             app::commands::get_tag_items,
             app::commands::get_all_tags_info,
