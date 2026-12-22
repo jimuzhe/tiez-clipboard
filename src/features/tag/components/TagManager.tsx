@@ -58,7 +58,8 @@ export default function TagManager({ t, theme, privacyProtection, primaryPasteKe
     });
     const [isDeleting, setIsDeleting] = useState(false);
     const [deleteConfirmation, setDeleteConfirmation] = useState<{ show: boolean, tagName: string | null }>({ show: false, tagName: null });
-    const [itemDeleteConfirmation, setItemDeleteConfirmation] = useState<{ show: boolean, id: number | null }>({ show: false, id: null });
+    const [itemDeleteConfirmation, setItemDeleteConfirmation] = useState<number | 'selection' | null>(null);
+    const [deleteFailed, setDeleteFailed] = useState(false);
     const [sortBy, setSortBy] = useState<'time' | 'count'>('time');
     const [isCreatingItem, setIsCreatingItem] = useState(false);
     const [editingItem, setEditingItem] = useState<{ id: number, content: string } | null>(null);
@@ -69,6 +70,8 @@ export default function TagManager({ t, theme, privacyProtection, primaryPasteKe
     const [newItemContent, setNewItemContent] = useState('');
     const [isManageMode, setIsManageMode] = useState(false);
     const [selectedItemIds, setSelectedItemIds] = useState<Set<number>>(new Set());
+    const selectedIds = useMemo(() => visibleSelection(tagItems, selectedItemIds), [tagItems, selectedItemIds]);
+    const allSelected = tagItems.length > 0 && selectedIds.length === tagItems.length;
     const [isSplit, setIsSplit] = useState(false);
     const pageRef = useRef<HTMLDivElement | null>(null);
     const sidebarRef = useRef<HTMLDivElement | null>(null);
@@ -84,7 +87,7 @@ export default function TagManager({ t, theme, privacyProtection, primaryPasteKe
     });
 
     const selectedTagRef = useRef<string | null>(null);
-    useEffect(() => { selectedTagRef.current = selectedTag; }, [selectedTag]);
+    const tagRequest = useRef(0);
 
     useEffect(() => {
         if (!tagMenu) return;
@@ -181,8 +184,14 @@ export default function TagManager({ t, theme, privacyProtection, primaryPasteKe
 
             const activeTag = selectedTagRef.current;
             if (tagArray.length === 0) {
+                tagRequest.current++;
+                selectedTagRef.current = null;
+                setLoading(false);
                 setSelectedTag(null);
                 setTagItems([]);
+                setIsManageMode(false);
+                setSelectedItemIds(new Set());
+                setItemDeleteConfirmation(null);
                 return;
             }
             if (!activeTag || !tagArray.some(tag => tag.name === activeTag)) {
@@ -193,18 +202,26 @@ export default function TagManager({ t, theme, privacyProtection, primaryPasteKe
     };
 
     const loadTagItems = async (tagName: string) => {
+        const request = ++tagRequest.current;
         if (tagName !== selectedTagRef.current) {
             // A selection belongs to the tag it was made in.
             setIsManageMode(false);
             setSelectedItemIds(new Set());
+            setItemDeleteConfirmation(null);
+            setTagItems([]);
         }
+        selectedTagRef.current = tagName;
         setLoading(true);
         setSelectedTag(tagName);
         try {
             const items = await invoke<ClipboardEntry[]>('get_tag_items', { tag: tagName });
-            setTagItems(items || []);
-        } catch (err) { console.error(err); setTagItems([]); }
-        finally { setLoading(false); }
+            if (request === tagRequest.current) setTagItems(items || []);
+        } catch (err) {
+            console.error(err);
+            if (request === tagRequest.current) setTagItems([]);
+        } finally {
+            if (request === tagRequest.current) setLoading(false);
+        }
     };
 
     const createTag = async (rawName: string) => {
@@ -231,7 +248,6 @@ export default function TagManager({ t, theme, privacyProtection, primaryPasteKe
 
         try {
             await invoke('rename_tag_globally', { oldName, newName: trimmed });
-            if (selectedTag === oldName) setSelectedTag(trimmed);
             await fetchTags();
             await loadTagItems(trimmed);
             setEditingTag(null);
@@ -248,6 +264,33 @@ export default function TagManager({ t, theme, privacyProtection, primaryPasteKe
             await fetchTags();
         } catch (err) { console.error(err); }
         finally {
+            setIsDeleting(false);
+        }
+    };
+
+    const confirmItemDelete = async () => {
+        if (itemDeleteConfirmation === null || !selectedTag || isDeletingRef.current || loading) return;
+        if (itemDeleteConfirmation === 'selection' && !selectedIds.length) return;
+
+        // Both commands emit clipboard-changed. Refresh this panel once after the command.
+        isDeletingRef.current = true;
+        setIsDeleting(true);
+        setDeleteFailed(false);
+        try {
+            if (itemDeleteConfirmation === 'selection') {
+                await invoke('delete_tag_entries', { tag: selectedTag, ids: selectedIds });
+            } else {
+                await invoke('delete_clipboard_entry', { id: itemDeleteConfirmation });
+            }
+            setItemDeleteConfirmation(null);
+            setIsManageMode(false);
+            setSelectedItemIds(new Set());
+        } catch (err) {
+            console.error(err);
+            setDeleteFailed(true);
+        } finally {
+            await fetchTags();
+            if (selectedTagRef.current === selectedTag) await loadTagItems(selectedTag);
             setIsDeleting(false);
         }
     };
@@ -378,7 +421,7 @@ export default function TagManager({ t, theme, privacyProtection, primaryPasteKe
 
     const isModalOpen =
         deleteConfirmation.show ||
-        itemDeleteConfirmation.show ||
+        itemDeleteConfirmation !== null ||
         isCreatingItem ||
         editingItem !== null;
 
@@ -532,7 +575,7 @@ export default function TagManager({ t, theme, privacyProtection, primaryPasteKe
                 )}
 
                 <div className="advanced-editor tag-manager-editor">
-                    <div className="advanced-editor-toolbar">
+                    <div className={`advanced-editor-toolbar${isManageMode ? " manage-mode" : ""}`}>
                         <div className="advanced-editor-heading">
                             <div className="advanced-editor-title">
                                 {selectedTag
@@ -558,17 +601,32 @@ export default function TagManager({ t, theme, privacyProtection, primaryPasteKe
                                             </button>
                                             <button
                                                 type="button"
+                                                className="tag-manager-sort-btn"
+                                                disabled={loading || !tagItems.length}
+                                                onClick={() => setSelectedItemIds(new Set(allSelected ? [] : tagItems.map(item => item.id)))}
+                                            >
+                                                {t(allSelected ? "deselect_all" : "select_all")}
+                                            </button>
+                                            <button
+                                                type="button"
                                                 className="tag-manager-sort-btn danger"
-                                                disabled={selectedItemIds.size === 0}
-                                                onClick={() => setItemDeleteConfirmation({ show: true, id: -1 })}
+                                                title={t("delete_selected")}
+                                                aria-label={t("delete_selected")}
+                                                disabled={loading || !selectedIds.length}
+                                                onClick={() => {
+                                                    setDeleteFailed(false);
+                                                    setItemDeleteConfirmation('selection');
+                                                }}
                                             >
                                                 <Trash2 size={14} />
-                                                <span>{t("delete_selected")}</span>
+                                                {selectedIds.length}
                                             </button>
                                             <button
                                                 type="button"
                                                 className="tag-manager-sort-btn active"
-                                                disabled={selectedItemIds.size === 0}
+                                                title={t("copy_selected")}
+                                                aria-label={t("copy_selected")}
+                                                disabled={loading || !selectedIds.length}
                                                 onClick={async () => {
                                                     const selectedItems = tagItems.filter((item) => selectedItemIds.has(item.id));
                                                     if (selectedItems.length > 0) {
@@ -595,6 +653,7 @@ export default function TagManager({ t, theme, privacyProtection, primaryPasteKe
                                             className={`tag-manager-sort-btn ${isManageMode ? "active" : ""}`}
                                             onClick={() => setIsManageMode(true)}
                                             title={t("manage_items")}
+                                            aria-label={t("manage_items")}
                                         >
                                             <CheckSquare size={14} />
                                             <span>{t("manage")}</span>
@@ -735,7 +794,8 @@ export default function TagManager({ t, theme, privacyProtection, primaryPasteKe
                                                             title={t("delete")}
                                                             onClick={(e) => {
                                                                 e.stopPropagation();
-                                                                setItemDeleteConfirmation({ show: true, id: item.id });
+                                                                setDeleteFailed(false);
+                                                                setItemDeleteConfirmation(item.id);
                                                             }}
                                                         >
                                                             <X size={10} />
@@ -947,43 +1007,31 @@ export default function TagManager({ t, theme, privacyProtection, primaryPasteKe
             </AppModal>
 
             <AppModal
-                open={itemDeleteConfirmation.show}
-                onClose={() => setItemDeleteConfirmation({ show: false, id: null })}
+                open={itemDeleteConfirmation !== null}
+                onClose={() => setItemDeleteConfirmation(null)}
+                closeOnOverlayClick={!isDeleting}
                 theme={theme}
                 panelClassName="modal-panel confirm-dialog"
                 ariaLabel={t("confirm_delete")}
             >
                 <h3 className="confirm-dialog-title">{t("confirm_delete")}</h3>
-                <p className="confirm-dialog-message">{t("confirm_delete_desc")}</p>
+                <p className="confirm-dialog-message">
+                    {itemDeleteConfirmation === 'selection'
+                        ? t("confirm_delete_selected").replace("{count}", String(selectedIds.length)).replace("{tag}", () => selectedTag ?? "")
+                        : t("confirm_delete_desc")}
+                </p>
+                {deleteFailed && <p role="alert">{t("delete_failed")}</p>}
                 <div className="confirm-dialog-buttons">
-                    <button type="button" className="modal-button" onClick={() => setItemDeleteConfirmation({ show: false, id: null })}>
+                    <button type="button" className="modal-button" disabled={isDeleting} onClick={() => setItemDeleteConfirmation(null)}>
                         {t("cancel")}
                     </button>
                     <button
                         type="button"
                         className="modal-button danger"
-                        onClick={async () => {
-                            if (itemDeleteConfirmation.id === -1) {
-                                try {
-                                    for (const id of visibleSelection(tagItems, selectedItemIds)) {
-                                        await invoke("delete_clipboard_entry", { id });
-                                    }
-                                    setIsManageMode(false);
-                                    setSelectedItemIds(new Set());
-                                    if (selectedTag) await loadTagItems(selectedTag);
-                                    emit("clipboard-changed");
-                                } catch (err) {
-                                    console.error(err);
-                                }
-                            } else if (itemDeleteConfirmation.id) {
-                                await invoke("delete_clipboard_entry", { id: itemDeleteConfirmation.id });
-                                loadTagItems(selectedTag!);
-                                emit("clipboard-changed");
-                            }
-                            setItemDeleteConfirmation({ show: false, id: null });
-                        }}
+                        disabled={isDeleting || loading || (itemDeleteConfirmation === 'selection' && !selectedIds.length)}
+                        onClick={confirmItemDelete}
                     >
-                        {t("delete")}
+                        {t(isDeleting ? "processing" : "delete")}
                     </button>
                 </div>
             </AppModal>

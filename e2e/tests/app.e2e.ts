@@ -369,6 +369,39 @@ test('标签管理：选中某个标签按该标签加载记录', async ({ app, 
   await expect(screen.getByText(/^#链接收藏/)).toBeVisible();
 });
 
+test('标签管理：全选与取消全选只影响当前标签，删除前确认数量', async ({ app, screen, browser }) => {
+  await app.open('/');
+  await screen.getByRole('button', '标签管理').tap();
+  await screen.getByRole('button', '工作 · 14').tap();
+  const manage = screen.getByRole('button', '管理记录');
+  const selectAll = screen.getByRole('button', '全选');
+  const remove = screen.getByRole('button', '删除所选');
+  await manage.tap();
+  await selectAll.tap();
+  await screen.getByRole('button', '取消全选').tap();
+  await expect.poll(() => browser.evaluate(() => document.querySelectorAll('.tag-manager-card.selected').length)).toBe(0);
+  await selectAll.tap();
+  await screen.getByRole('button', '链接收藏 · 13').tap();
+  await manage.tap();
+  await expect.poll(() => browser.evaluate(() => document.querySelectorAll('.tag-manager-card.selected').length)).toBe(0);
+
+  await screen.getByRole('button', '工作 · 14').tap();
+  await manage.tap();
+  await selectAll.tap();
+  await remove.tap();
+  const dialog = screen.getByRole('dialog', '删除记录');
+  await expect(dialog.getByText(/「工作」.*14 条记录/)).toBeVisible();
+  await dialog.getByRole('button', '取消').tap();
+  await expect.poll(() => callsTo(browser, 'delete_tag_entries')).toEqual([]);
+  await remove.tap();
+  await dialog.getByRole('button', '删除').tap();
+  await expect.poll(() => callsTo(browser, 'delete_tag_entries')).toEqual([
+    expect.objectContaining({ args: { tag: '工作', ids: Array.from({ length: 14 }, (_, i) => 70000 + i) } }),
+  ]);
+  await expect(screen.getByText(/^#工作 · 0$/)).toBeVisible();
+  expect(await callsTo(browser, 'delete_clipboard_entry')).toEqual([]);
+});
+
 // In split view the per-row buttons are hidden by design (split-view.css) and
 // live in the detail pane's action bar; hovering a row makes it the pane's item.
 test('固定：悬停记录后，详情栏的固定按钮作用于该条', async ({ app, screen, browser }) => {

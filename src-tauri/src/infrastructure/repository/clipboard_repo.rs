@@ -823,6 +823,46 @@ impl SqliteClipboardRepository {
         }
     }
 
+    pub fn delete_tag_entries(
+        &self,
+        tag: &str,
+        ids: &[i64],
+        data_dir: Option<&std::path::Path>,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let transaction = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        // A tag can change between opening the confirmation and committing.
+        // Never expand the selection to include newly tagged entries.
+        {
+            let mut membership = transaction
+                .prepare("SELECT 1 FROM entry_tags WHERE entry_id = ?1 AND tag = ?2")
+                .map_err(|e| e.to_string())?;
+            for id in ids {
+                if !membership.exists(params![id, tag]).map_err(|e| e.to_string())? {
+                    return Err("tag membership changed".into());
+                }
+            }
+        }
+        self.delete_batch(transaction, ids, data_dir)
+    }
+
+    fn delete_batch(
+        &self,
+        transaction: rusqlite::Transaction<'_>,
+        ids: &[i64],
+        data_dir: Option<&std::path::Path>,
+    ) -> Result<(), String> {
+        let mut candidates = Vec::new();
+        for &id in ids {
+            candidates.extend(self.delete_collecting_files(&transaction, id, data_dir)?);
+        }
+        let unused = self.unreferenced_files(&transaction, candidates);
+        transaction.commit().map_err(|e| e.to_string())?;
+        // Files go only once the rows are really gone.
+        remove_attachment_files(unused);
+        Ok(())
+    }
+
     /// Delete one entry and remove its attachment files that no other entry
     /// uses. Inside a larger transaction prefer delete_collecting_files and
     /// remove the files only after the commit.
@@ -1746,18 +1786,7 @@ impl ClipboardRepository for SqliteClipboardRepository {
             rows.filter_map(Result::ok).collect::<Vec<i64>>()
         };
 
-        // Keep per-entry cleanup/tombstones, but commit them as one transaction.
-        // The previous implementation performed one durable SQLite commit per
-        // entry and then VACUUMed synchronously, freezing the app on large lists.
-        let mut candidates = Vec::new();
-        for id in &ids {
-            candidates.extend(self.delete_collecting_files(&transaction, *id, data_dir)?);
-        }
-        let unused = self.unreferenced_files(&transaction, candidates);
-        transaction.commit().map_err(|e| e.to_string())?;
-        // Files go only once the rows are really gone.
-        remove_attachment_files(unused);
-        Ok(())
+        self.delete_batch(transaction, &ids, data_dir)
     }
 
     fn get_count(&self) -> Result<i64, String> {
@@ -1936,6 +1965,33 @@ mod tests {
             (6, 'text', 'other', 'App', 60, 60, '', '[]', 'needle note'),
             (7, 'rich_text', 'other', 'App', 50, 50, 'needle preview', '[]', '');
     "#;
+
+    #[test]
+    fn tag_batch_deletes_only_confirmed_ids_and_keeps_other_entries() {
+        let repo = search_repository(GENERAL_FIXTURE);
+        repo.delete_tag_entries("needle-a", &[1], None).unwrap();
+        assert_eq!(search_ids(&repo, "needle-a", 10, true, false), vec![2]);
+        assert_eq!(repo.get_count().unwrap(), 6);
+        let conn = repo.conn.lock().unwrap();
+        let count = |sql| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(count("SELECT count(*) FROM entry_tags WHERE entry_id = 1"), 0);
+        assert_eq!(count("SELECT count(*) FROM cloud_sync_tombstones"), 1);
+    }
+
+    #[test]
+    fn tag_batch_rejects_other_tags_and_rolls_back_on_failure() {
+        let repo = search_repository(GENERAL_FIXTURE);
+        assert!(repo.delete_tag_entries("other", &[1, 2], None).is_err());
+        repo.conn.lock().unwrap().execute_batch(
+            "CREATE TRIGGER fail_second BEFORE DELETE ON clipboard_history WHEN OLD.id = 2
+             BEGIN SELECT RAISE(ABORT, 'simulated failure'); END;",
+        ).unwrap();
+        assert!(repo.delete_tag_entries("needle-a", &[1, 2], None).is_err());
+        assert_eq!(search_ids(&repo, "needle-a", 10, true, false), vec![1, 2]);
+        let conn = repo.conn.lock().unwrap();
+        let count: i64 = conn.query_row("SELECT count(*) FROM cloud_sync_tombstones", [], |r| r.get(0)).unwrap();
+        assert_eq!(count, 0);
+    }
 
     #[test]
     fn entries_over_the_history_limit_are_not_deleted_on_other_devices() {
