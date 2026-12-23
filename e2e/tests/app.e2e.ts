@@ -967,3 +967,28 @@ test('渲染崩溃：ErrorBoundary 显示兜底界面和重新加载按钮', asy
   // The crash is the point of this test; keep afterEach strict for the rest.
   await clearPageErrors(browser);
 });
+
+// The window is a transparent square; only the rounded shell may paint. A
+// background on html or body fills the square, and macOS then draws the
+// window's edge around it: black corners outside the rounded ones.
+test('每个主题：圆角外面不画底色', async ({ app, screen, browser }) => {
+  await app.open('/');
+  await expect(screen.getByRole('main').getByText(SAMPLE.chat.text)).toBeVisible();
+  const themes = ['sticky-note', 'acrylic', 'mica', 'macos', 'paper', 'ink', 'terminal', 'receipt', 'retro'];
+  const painted = await browser.evaluate((names: string[]) => {
+    const keep = document.body.className;
+    const found: string[] = [];
+    for (const name of names) {
+      document.body.className = `${keep.replace(/theme-\S+/g, '')} theme-${name}`;
+      for (const element of [document.documentElement, document.body]) {
+        const { backgroundColor, backgroundImage } = getComputedStyle(element);
+        if (backgroundImage !== 'none' || !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(backgroundColor)) {
+          found.push(`${name} ${element.tagName}: ${backgroundColor} ${backgroundImage}`);
+        }
+      }
+    }
+    document.body.className = keep;
+    return found;
+  }, themes);
+  expect(painted).toEqual([]);
+});

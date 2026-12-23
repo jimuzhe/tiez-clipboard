@@ -73,7 +73,6 @@
 :root.theme-sticky-note,
 body.theme-sticky-note {
   --layout-item-background: #fffde7;
-  --sticky-glow: rgba(255, 243, 188, 0.22);
   --sticky-tape-rgb: 199, 163, 93;
   --bg-body: #fff4b8;
   --bg-window: #fff8c9;
@@ -193,12 +192,6 @@ body.theme-sticky-note {
   --meta-text-transform: none;
 
 
-}
-
-body.theme-sticky-note {
-  background-color: var(--bg-body);
-  background-image: linear-gradient(180deg, rgba(var(--highlight-rgb), 0.4), var(--sticky-glow));
-  background-size: 100% 100%;
 }
 
 .theme-sticky-note .header-title {
