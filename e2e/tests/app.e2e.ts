@@ -506,6 +506,88 @@ test('鼠标和方向键共用一个选中项：鼠标移到哪条就选中哪�
   expect((await state()).hoveredActions).toBe('visible');
 });
 
+// On Windows the keyboard hook takes Esc before the page. It learns from
+// set_menu_open that a menu is open and then sends "close-menu" instead of
+// hiding the window; these tests play the hook's part.
+const sendNavigationAction = (browser: { evaluate: (fn: (action: string) => null, action: string) => Promise<null> }, action: string) =>
+  browser.evaluate((payload: string) => {
+    for (const cb of [...(window as any).__tiezEventHandlers.get('navigation-action')]) cb({ payload });
+    return null;
+  }, action);
+const menuOpenForBackend = async (browser: Parameters<typeof calls>[0]) =>
+  (await callsTo(browser, 'set_menu_open')).at(-1)?.args?.open;
+
+test('排序菜单：Esc 只关菜单，窗口不隐藏；关掉后上下键和 Enter 照常可用', async ({ app, screen, browser }) => {
+  await app.open('/');
+  await expect(screen.getByRole('main').getByText(SAMPLE.chat.text)).toBeVisible();
+  await expect.poll(() => browser.evaluate(() => (window as any).__listenerCount('navigation-action'))).toBeGreaterThan(0);
+  await resetCalls(browser);
+  await screen.getByRole('button', /^记录排序/).tap();
+  const menu = screen.getByRole('menu', '记录排序');
+  await expect(menu).toBeVisible();
+  await expect.poll(() => menuOpenForBackend(browser)).toBe(true);
+
+  await sendNavigationAction(browser, 'close-menu');
+  await expect(menu).toBeHidden();
+  await expect.poll(() => menuOpenForBackend(browser)).toBe(false);
+  await sleep(300);
+  expect(await callsTo(browser, 'hide_window_cmd')).toEqual([]);
+
+  await sendNavigationAction(browser, 'down');
+  await sleep(150);
+  await sendNavigationAction(browser, 'down');
+  await sleep(150);
+  await sendNavigationAction(browser, 'enter');
+  await expect.poll(() => callsTo(browser, 'copy_to_clipboard')).toEqual([
+    expect.objectContaining({ args: expect.objectContaining({ id: SAMPLE.chat.id }) }),
+  ]);
+});
+
+test('详情栏 AI 菜单：Esc 只关菜单，窗口不隐藏', async ({ app, screen, browser }) => {
+  await app.open('/?set=ai_enabled:true');
+  const popover = () => browser.evaluate(() => document.querySelectorAll('.detail-action-popover').length);
+  await screen.getByRole('complementary').getByRole('button', 'AI 助手').tap();
+  await expect.poll(popover).toBe(1);
+  await expect.poll(() => menuOpenForBackend(browser)).toBe(true);
+  await sendNavigationAction(browser, 'close-menu');
+  await expect.poll(popover).toBe(0);
+  await expect.poll(() => menuOpenForBackend(browser)).toBe(false);
+  await sleep(300);
+  expect(await callsTo(browser, 'hide_window_cmd')).toEqual([]);
+});
+
+test('紧凑模式的更多菜单：Esc 只关菜单，窗口不隐藏', async ({ app, screen, browser }) => {
+  await browser.setViewport({ width: 420, height: 700 });
+  await app.open('/?compact=1');
+  const box = () =>
+    browser.evaluate(() => {
+      const r = document.querySelector('.history-item.compact')?.getBoundingClientRect();
+      return r ? { x: r.left + 60, y: r.top + r.height / 2 } : null;
+    });
+  await expect.poll(box).not.toBeNull();
+  const at = (await box())!;
+  await browser.mouse.move(at.x, at.y);
+  await screen.getByRole('button', '更多操作').first().tap();
+  const menu = screen.getByRole('menu', '更多操作');
+  await expect(menu).toBeVisible();
+  await expect.poll(() => menuOpenForBackend(browser)).toBe(true);
+  await sendNavigationAction(browser, 'close-menu');
+  await expect(menu).toBeHidden();
+  await expect.poll(() => menuOpenForBackend(browser)).toBe(false);
+  await sleep(300);
+  expect(await callsTo(browser, 'hide_window_cmd')).toEqual([]);
+});
+
+test('没有菜单时的 Esc 仍会隐藏窗口', async ({ app, screen, browser }) => {
+  await app.open('/');
+  await expect(screen.getByRole('main').getByText(SAMPLE.chat.text)).toBeVisible();
+  await expect.poll(() => browser.evaluate(() => (window as any).__listenerCount('navigation-action'))).toBeGreaterThan(0);
+  await resetCalls(browser);
+  // The menu closed while the key was on its way.
+  await sendNavigationAction(browser, 'close-menu');
+  await expect.poll(async () => (await callsTo(browser, 'hide_window_cmd')).length).toBe(1);
+});
+
 // The preview exposes window.__pushItem in place of the backend's
 // clipboard-update event; this checks how the list takes a new record.
 test('新复制的内容：出现在未固定记录的最前面，固定项仍在顶部', async ({ app, browser }) => {

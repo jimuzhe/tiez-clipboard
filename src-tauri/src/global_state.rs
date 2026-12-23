@@ -129,4 +129,6 @@ pub static NAVIGATION_MODE_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// The first search result shows as selected (Enter would paste it) while
 /// keyboard mode is still off. The plain-paste hotkey then pastes that row.
 pub static SEARCH_TOP_HIT_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// A menu is open over the clipboard list: Esc closes it, not the window.
+pub static MENU_OPEN: AtomicBool = AtomicBool::new(false);
 pub static IS_MAIN_WINDOW_FOCUSED: AtomicBool = AtomicBool::new(false);

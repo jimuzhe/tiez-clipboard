@@ -55,6 +55,7 @@ import { readableUrl } from "../../../shared/lib/readableUrl";
 import { openPinStickerWindow } from "../lib/pinStickerControls";
 import TextFilePreview, { isTextPreviewable } from "./TextFilePreview";
 import DetailAnnotationEditor from "./DetailAnnotationEditor";
+import { useOpenMenu } from "../../../shared/hooks/useOpenMenu";
 import type { AiDetail } from "../../../shared/hooks/useAiActions";
 
 const DetailAIResult = lazy(() => import("./DetailAIResult"));
@@ -327,6 +328,7 @@ const DetailActionBar = ({
   const aiVisible = visibleActions.some((action) => action.id === "ai");
   const moreOpen = overflowActions.length > 0 && openType === "more";
   const aiInMore = aiOpen && !aiVisible;
+  useOpenMenu(aiOpen || moreOpen);
 
   useEffect(() => {
     if (openType === "more" && overflowActions.length === 0) setPopover(null);

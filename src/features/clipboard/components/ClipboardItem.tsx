@@ -100,6 +100,7 @@ import {
 import { openPinStickerWindow } from "../lib/pinStickerControls";
 import { activateForInput } from "../../../shared/lib/focus";
 import { getNotePlaceholder, isMacPlatform, isWindowsPlatform } from "../../../shared/lib/platform";
+import { useOpenMenu } from "../../../shared/hooks/useOpenMenu";
 import { setupDragDataTransfer, createDragGhostBadge, hiddenDragLabel, shouldHideAfterExternalDrop, isShortenedForList, nativeDragPayload } from "../lib/dragDrop";
 
 const COMPACT_PREVIEW_LABEL = "compact-preview";
@@ -1069,6 +1070,7 @@ const ClipboardItem = ({
     }, [isEditingTags, onTagEditCancel]);
 
     const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+    useOpenMenu(isMoreMenuOpen);
     const [menuPos, setMenuPos] = useState<{ top?: number; bottom?: number; right: number; placement: 'top' | 'bottom' } | null>(null);
     const moreButtonRef = useRef<HTMLButtonElement | null>(null);
     const moreMenuRef = useRef<HTMLDivElement | null>(null);

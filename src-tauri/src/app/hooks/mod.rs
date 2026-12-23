@@ -368,6 +368,13 @@ pub unsafe extern "system" fn keyboard_proc(
 
                 if !ctrl_down && !alt_down && !win_down {
                     if let Some(handle) = GLOBAL_APP_HANDLE.get() {
+                        // The page closes its open menu; the window stays.
+                        // It can't wait for the key itself: the window
+                        // usually has no keyboard focus.
+                        if is_escape && MENU_OPEN.load(Ordering::SeqCst) {
+                            let _ = handle.emit("navigation-action", "close-menu");
+                            return LRESULT(1);
+                        }
                         let action = match vk {
                             0x26 => "up",
                             0x28 => "down",

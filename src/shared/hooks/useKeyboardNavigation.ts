@@ -536,6 +536,20 @@ export const useKeyboardNavigation = ({
       }
       if (!windowLooksOpen) return;
 
+      // Windows: Esc while a menu is open over the list. The window may not
+      // have keyboard focus, so hand the key to the menu's own Escape handler.
+      if (event.payload === "close-menu") {
+        if (hasOpenPopup()) {
+          (document.activeElement ?? document.body).dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true })
+          );
+        } else {
+          // It closed in the meantime: Esc hides the window as usual.
+          invoke("hide_window_cmd").catch(console.error);
+        }
+        return;
+      }
+
       // Same rule as the keydown path. Normally the hook is off in these
       // cases (useNavigationSync); this covers events already on their way.
       if (listIsCovered(isOtherTextField(document.activeElement, searchInputRef.current))) {

@@ -17,6 +17,7 @@ import {
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getTagColor } from "../../../shared/lib/utils";
+import { useOpenMenu } from "../../../shared/hooks/useOpenMenu";
 import { isMacPlatform } from "../../../shared/lib/platform";
 import { TYPE_FILTERS } from "../../../shared/lib/typeFilters";
 import type { ClipboardSortMode } from "../types";
@@ -98,6 +99,7 @@ const AppHeader = ({
 }: AppHeaderProps) => {
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const sortMenuRef = useRef<HTMLDivElement | null>(null);
+  useOpenMenu(sortMenuOpen);
 
   const getTypeName = (type: string) => {
     switch (type) {
