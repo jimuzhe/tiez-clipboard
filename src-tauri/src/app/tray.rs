@@ -19,7 +19,7 @@ use crate::infrastructure::repository::settings_repo::SettingsRepository;
 
 pub const TRAY_ID: &str = "main_tray";
 const ICON_BYTES: &[u8] = include_bytes!("../../icons/tray-icon.png");
-const HELP_URL: &str = "https://tiez.name666.top/";
+const HELP_URL: &str = "https://tiezapp.com/";
 /// Opacity of the icon while recording is paused: a dimmed icon is how the
 /// user notices, days later, why nothing new shows up.
 const PAUSED_ICON_ALPHA: f32 = 0.4;
