@@ -967,6 +967,12 @@ pub fn set_navigation_mode(active: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn set_search_focused(focused: bool) -> Result<(), String> {
+    crate::global_state::SEARCH_FOCUSED.store(focused, Ordering::SeqCst);
+    Ok(())
+}
+
+#[tauri::command]
 pub fn set_menu_open(open: bool) -> Result<(), String> {
     crate::global_state::MENU_OPEN.store(open, Ordering::SeqCst);
     Ok(())

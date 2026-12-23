@@ -359,6 +359,10 @@ pub unsafe extern "system" fn keyboard_proc(
                 if needs_selection && !NAVIGATION_MODE_ACTIVE.load(Ordering::Relaxed) {
                     return CallNextHookEx(None, n_code, w_param, l_param);
                 }
+                // Only the page knows where the caret is in the search text.
+                if vk == 0x2E && SEARCH_FOCUSED.load(Ordering::SeqCst) {
+                    return CallNextHookEx(None, n_code, w_param, l_param);
+                }
                 let ctrl_down = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
                 let alt_down = (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0;
                 let win_down = (GetAsyncKeyState(VK_LWIN.0 as i32) as u16 & 0x8000 != 0)

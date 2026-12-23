@@ -578,6 +578,90 @@ test('紧凑模式的更多菜单：Esc 只关菜单，窗口不隐藏', async (
   expect(await callsTo(browser, 'hide_window_cmd')).toEqual([]);
 });
 
+// Runs the page as on Windows, with the test playing the keyboard hook: it
+// takes Delete and sends "delete" unless the search box has focus.
+test('Windows：搜索框里 Delete 在文字中间只删字，光标在末尾才删选中的记录；离开搜索框照常删记录', async ({ app, screen, browser }) => {
+  await browser.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0.0.0' });
+    Object.defineProperty(navigator, 'platform', { get: () => 'Win32' });
+  });
+  await app.open('/');
+  const main = screen.getByRole('main');
+  await expect(main.getByText(SAMPLE.chat.text)).toBeVisible();
+  await expect.poll(() => browser.evaluate(() => (window as any).__listenerCount('navigation-action'))).toBeGreaterThan(0);
+  const searchFocused = async () => (await callsTo(browser, 'set_search_focused')).at(-1)?.args?.focused ?? false;
+  const pressDelete = async () => {
+    if (await searchFocused()) await browser.keyboard.press('Delete');
+    else await sendNavigationAction(browser, 'delete');
+    await sleep(300);
+  };
+  const deleted = async () => (await callsTo(browser, 'delete_clipboard_entry')).map((c) => c.args?.id);
+
+  const search = screen.getByRole('textbox', '搜索复制过的内容');
+  await search.tap();
+  await search.fill('资料');
+  await expect(main.getByText(SAMPLE.url.text)).toBeHidden();
+  await sendNavigationAction(browser, 'down');
+  await sleep(150);
+
+  // Caret between the two characters: Delete edits the text.
+  await browser.keyboard.press('ArrowLeft');
+  await pressDelete();
+  expect(await deleted()).toEqual([]);
+  await expect.poll(() => search.inputValue()).toBe('资');
+
+  // Caret at the end: nothing left to edit, so it deletes the selected entry.
+  await sleep(500);
+  await sendNavigationAction(browser, 'down');
+  await sleep(150);
+  await pressDelete();
+  await expect.poll(deleted).toEqual([SAMPLE.chat.id]);
+  expect(await search.inputValue()).toBe('资');
+
+  // Outside the search box the hook deletes the selected entry as before.
+  await search.fill('');
+  await expect(main.getByText(SAMPLE.url.text)).toBeVisible();
+  await browser.evaluate(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    return null;
+  });
+  await expect.poll(searchFocused).toBe(false);
+  await sleep(500);
+  await sendNavigationAction(browser, 'down');
+  await sleep(150);
+  await sendNavigationAction(browser, 'down');
+  await sleep(150);
+  await pressDelete();
+  await expect.poll(async () => (await deleted()).length).toBe(2);
+});
+
+test('搜索框里按住 Delete：后面的字删完后不会接着删记录', async ({ app, screen, browser }) => {
+  await app.open('/');
+  const main = screen.getByRole('main');
+  await expect(main.getByText(SAMPLE.chat.text)).toBeVisible();
+  await expect.poll(() => browser.evaluate(() => (window as any).__listenerCount('navigation-action'))).toBeGreaterThan(0);
+  const search = screen.getByRole('textbox', '搜索复制过的内容');
+  await search.tap();
+  await search.fill('资料');
+  await expect(main.getByText(SAMPLE.url.text)).toBeHidden();
+  await sendNavigationAction(browser, 'down');
+  await sleep(150);
+  await browser.keyboard.press('ArrowLeft');
+  // The first press deletes the character; the repeats of the held key follow.
+  await browser.keyboard.press('Delete');
+  await browser.evaluate(() => {
+    for (let i = 0; i < 5; i += 1) {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Delete', code: 'Delete', repeat: true, bubbles: true, cancelable: true }),
+      );
+    }
+    return null;
+  });
+  await expect.poll(() => search.inputValue()).toBe('资');
+  await sleep(500);
+  expect(await callsTo(browser, 'delete_clipboard_entry')).toEqual([]);
+});
+
 test('没有菜单时的 Esc 仍会隐藏窗口', async ({ app, screen, browser }) => {
   await app.open('/');
   await expect(screen.getByRole('main').getByText(SAMPLE.chat.text)).toBeVisible();
