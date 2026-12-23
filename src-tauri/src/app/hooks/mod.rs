@@ -329,7 +329,13 @@ pub unsafe extern "system" fn keyboard_proc(
 
         // 5. Global Navigation Keys (Up/Down, Enter, Delete, Esc)
         if NAVIGATION_ENABLED.load(Ordering::SeqCst) && !IS_RECORDING.load(Ordering::SeqCst) {
-            if IS_HIDDEN.load(Ordering::Relaxed) {
+            // Never take keys for a window that isn't on screen, whatever the
+            // flags say: a stale one left Esc dead in every app (#258).
+            let main_hwnd_raw = MAIN_HWND.load(Ordering::Relaxed);
+            if IS_HIDDEN.load(Ordering::Relaxed)
+                || (main_hwnd_raw != 0
+                    && !WindowExt::is_window_visible(HWND(main_hwnd_raw as *mut _)))
+            {
                 return CallNextHookEx(None, n_code, w_param, l_param);
             }
             let allow_navigation = if let Some(handle) = GLOBAL_APP_HANDLE.get() {
@@ -374,8 +380,9 @@ pub unsafe extern "system" fn keyboard_proc(
                     if let Some(handle) = GLOBAL_APP_HANDLE.get() {
                         // The page closes its open menu; the window stays.
                         // It can't wait for the key itself: the window
-                        // usually has no keyboard focus.
-                        if is_escape && MENU_OPEN.load(Ordering::SeqCst) {
+                        // usually has no keyboard focus. Cleared here, so if
+                        // the page doesn't answer, the next Esc hides it.
+                        if is_escape && MENU_OPEN.swap(false, Ordering::SeqCst) {
                             let _ = handle.emit("navigation-action", "close-menu");
                             return LRESULT(1);
                         }
