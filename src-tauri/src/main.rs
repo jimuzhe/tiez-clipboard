@@ -172,6 +172,7 @@ fn main() -> AppResult<()> {
             app::window_manager::set_search_focused,
             app::window_manager::set_search_top_hit,
             app::hooks::set_recording_mode,
+            app::hooks::wheel::wheel_reached_page,
             services::content_handler::open_content,
             services::clipboard_ops::copy_to_clipboard,
             app::commands::drag_cmd::start_native_drag,

@@ -1,3 +1,5 @@
+pub mod wheel;
+
 use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Emitter, Manager};
 #[cfg(target_os = "windows")]
@@ -10,7 +12,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 #[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, KBDLLHOOKSTRUCT, MSLLHOOKSTRUCT, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
-    WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 use crate::app::window_manager::{hide_window_on_resign, toggle_window};
@@ -426,6 +428,15 @@ pub unsafe extern "system" fn keyboard_proc(
 pub unsafe extern "system" fn mouse_proc(n_code: i32, w_param: WPARAM, l_param: LPARAM) -> LRESULT {
     if n_code >= 0 {
         let msg = w_param.0 as u32;
+        if msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL {
+            let main = HWND(MAIN_HWND.load(Ordering::Relaxed) as *mut _);
+            if !main.0.is_null()
+                && WindowExt::is_window_visible(main)
+                && wheel::forward_if_needed(main, msg, &*(l_param.0 as *const MSLLHOOKSTRUCT))
+            {
+                return LRESULT(1);
+            }
+        }
         if msg == WM_MBUTTONDOWN
             || msg == WM_LBUTTONDOWN
             || msg == WM_RBUTTONDOWN

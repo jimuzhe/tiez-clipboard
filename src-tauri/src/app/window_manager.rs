@@ -1050,6 +1050,7 @@ pub fn notify_main_window_hidden(app: &AppHandle) {
     NAVIGATION_ENABLED.store(false, Ordering::SeqCst);
     NAVIGATION_MODE_ACTIVE.store(false, Ordering::SeqCst);
     crate::global_state::SEARCH_TOP_HIT_ACTIVE.store(false, Ordering::SeqCst);
+    crate::app::hooks::wheel::reset();
     let _ = app.emit("clipboard-hidden", ());
     crate::app::light_mode::on_window_hidden();
 }

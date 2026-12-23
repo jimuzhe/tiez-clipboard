@@ -992,3 +992,24 @@ test('每个主题：圆角外面不画底色', async ({ app, screen, browser })
   }, themes);
   expect(painted).toEqual([]);
 });
+
+// The Windows mouse hook takes the wheel over unless the page reports it.
+test('Windows：滚轮到了页面就报告，连续滚动不刷屏', async ({ app, screen, browser }) => {
+  await browser.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0.0.0' });
+    Object.defineProperty(navigator, 'platform', { get: () => 'Win32' });
+  });
+  await app.open('/');
+  await expect(screen.getByRole('main').getByText(SAMPLE.chat.text)).toBeVisible();
+  const reports = async () => (await callsTo(browser, 'wheel_reached_page')).length;
+  expect(await reports()).toBe(0);
+  const wheel = () =>
+    browser.evaluate(() => {
+      for (let i = 0; i < 10; i++) document.querySelector('main')!.dispatchEvent(new WheelEvent('wheel', { deltaY: 40, bubbles: true }));
+    });
+  await wheel();
+  await expect.poll(reports).toBe(1);
+  await sleep(600);
+  await wheel();
+  await expect.poll(reports).toBe(2);
+});

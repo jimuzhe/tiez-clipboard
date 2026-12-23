@@ -41,6 +41,7 @@ import { usePinnedSort } from "./shared/hooks/usePinnedSort";
 import { useFilteredHistory } from "./shared/hooks/useFilteredHistory";
 import { useKeyboardNavigation } from "./shared/hooks/useKeyboardNavigation";
 import { useSavedTagNames } from "./shared/hooks/useSavedTagNames";
+import { useWheelReport } from "./shared/hooks/useWheelReport";
 import { cycleTypeFilter } from "./shared/lib/typeFilters";
 import { hasSensitiveTag } from "./shared/lib/sensitiveTags";
 import { useListSelectionReset } from "./shared/hooks/useListSelectionReset";
@@ -924,6 +925,7 @@ const App = () => {
   }, [setTypeFilter]);
 
   useRevealReset(setRevealedIds);
+  useWheelReport();
 
   useCustomBackground({ customBackground, customBackgroundOpacity, theme });
 
