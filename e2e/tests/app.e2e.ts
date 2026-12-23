@@ -774,6 +774,22 @@ test('搜索框标签：点击标签只筛选，不会粘贴下面的记录', as
     .toBe(`tag:${at.tag}`);
 });
 
+// The mock backend knows more tags than the sample records carry, like a tag
+// just created or one that sits only on older records.
+test('标签：搜索框下拉和编辑标签时，都列出当前记录上没有的标签', async ({ app, screen, browser }) => {
+  await app.open('/');
+  await expect(screen.getByRole('main').getByText(SAMPLE.chat.text)).toBeVisible();
+  await screen.getByRole('textbox', '搜索复制过的内容').tap();
+  const chips = () =>
+    browser.evaluate(() => [...document.querySelectorAll('.tag-filter-chip')].map((e) => (e as HTMLElement).dataset.tag));
+  await expect.poll(chips).toEqual(expect.arrayContaining(['工作', '设计', '旅行', '读书笔记']));
+
+  await screen.getByRole('complementary').getByRole('button', '编辑标签').tap();
+  const suggestions = () =>
+    browser.evaluate(() => document.querySelector('.detail-tag-suggestions')?.textContent ?? '');
+  await expect.poll(suggestions).toContain('旅行');
+});
+
 // The tag list floats over the records: a see-through fill lets their text
 // show through the tag names. Keep in step with THEMES in src/shared/config/themes.ts.
 const THEME_IDS = ['mica', 'macos', 'acrylic', 'retro', 'sticky-note', 'paper', 'terminal', 'receipt', 'ink'];

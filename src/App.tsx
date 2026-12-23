@@ -40,6 +40,7 @@ import { matchesHotkey } from "./shared/hooks/useHotkeyMatching";
 import { usePinnedSort } from "./shared/hooks/usePinnedSort";
 import { useFilteredHistory } from "./shared/hooks/useFilteredHistory";
 import { useKeyboardNavigation } from "./shared/hooks/useKeyboardNavigation";
+import { useSavedTagNames } from "./shared/hooks/useSavedTagNames";
 import { cycleTypeFilter } from "./shared/lib/typeFilters";
 import { hasSensitiveTag } from "./shared/lib/sensitiveTags";
 import { useListSelectionReset } from "./shared/hooks/useListSelectionReset";
@@ -570,18 +571,22 @@ const App = () => {
   );
 
   // Compute all tags when tag manager / tag filter is open, or while editing an item's tags (quick-pick list)
+  const tagListInUse = effectiveShowTagManager || showTagFilter || editingTagsId !== null;
+  const savedTagNames = useSavedTagNames(tagListInUse);
   const allTags = useMemo(() => {
-    if (!effectiveShowTagManager && !showTagFilter && editingTagsId === null) return [];
+    if (!tagListInUse) return [];
 
     const set = new Set<string>();
     for (const tag of BUILTIN_SENSITIVE_TAG_NAMES) {
       set.add(tag);
     }
+    savedTagNames.forEach((tag) => set.add(tag));
+    // Entries not saved to disk have tags the backend doesn't list.
     history.forEach((item) => {
       (item.tags || []).forEach((tag) => set.add(tag));
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [history, effectiveShowTagManager, showTagFilter, editingTagsId]);
+  }, [history, savedTagNames, tagListInUse]);
 
   useEffect(() => {
     const handleKeydown = (event: KeyboardEvent) => {
