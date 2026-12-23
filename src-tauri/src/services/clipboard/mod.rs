@@ -1271,13 +1271,17 @@ fn is_ignored_named_clipboard_format(name: &str) -> bool {
     // OLE link formats: reading them has the source app build a link to its
     // document, which an unsaved WPS document cannot do (#147), and a link
     // replayed later points at the original document anyway. Checked before
-    // the data is requested, not after.
+    // the data is requested, not after. Excel publishes its link as "Link"
+    // and "Hyperlink"; reading them fits its "cannot access ''" error in #291
+    // (not reproduced).
     lower.is_empty()
         || lower == "html format"
         || lower == "native"
         || lower == "objectlink"
         || lower == "ownerlink"
         || lower == "link source"
+        || lower == "link"
+        || lower == "dataobject"
         || [
             "png",
             "image/png",
@@ -1297,6 +1301,7 @@ fn is_ignored_named_clipboard_format(name: &str) -> bool {
             "embed source",
             "embedded object",
             "ole private data",
+            "hyperlink",
             "shell idlist array",
             "preferred dropeffect",
             "performed dropeffect",
@@ -1312,32 +1317,27 @@ fn is_ignored_named_clipboard_format(name: &str) -> bool {
 pub fn capture_preserved_named_formats_from_clipboard(
     source_snapshot: Option<&crate::infrastructure::windows_api::window_tracker::ActiveAppInfo>,
 ) -> Vec<crate::infrastructure::windows_api::win_clipboard::NamedClipboardFormat> {
-    let should_retry = source_snapshot
+    let is_spreadsheet = source_snapshot
         .map(is_likely_spreadsheet_source)
         .unwrap_or(false);
+    // Only RTF is kept from other apps, so the rest isn't requested from them.
+    let keep_all = is_spreadsheet || source_snapshot.is_none();
+    let skip = |name: &str| {
+        is_ignored_named_clipboard_format(name)
+            || !(keep_all || name.trim().eq_ignore_ascii_case("rich text format"))
+    };
 
     for attempt in 0..3 {
         let formats = unsafe {
             crate::infrastructure::windows_api::win_clipboard::get_named_clipboard_formats(
-                PRESERVED_NAMED_FORMAT_MAX_COUNT * 2,
+                PRESERVED_NAMED_FORMAT_MAX_COUNT,
                 PRESERVED_NAMED_FORMAT_MAX_BYTES,
                 PRESERVED_NAMED_FORMAT_TOTAL_BYTES,
-                is_ignored_named_clipboard_format,
+                skip,
             )
-        }
-        .into_iter()
-        .filter(|format| {
-            let lower = format.name.trim().to_ascii_lowercase();
-            lower == "rich text format"
-                || source_snapshot.is_none()
-                || source_snapshot
-                    .map(is_likely_spreadsheet_source)
-                    .unwrap_or(false)
-        })
-        .take(PRESERVED_NAMED_FORMAT_MAX_COUNT)
-        .collect::<Vec<_>>();
+        };
 
-        if !formats.is_empty() || !should_retry || attempt == 2 {
+        if !formats.is_empty() || !is_spreadsheet || attempt == 2 {
             return formats;
         }
         std::thread::sleep(std::time::Duration::from_millis(35));
@@ -1517,7 +1517,17 @@ mod named_format_tests {
 
     #[test]
     fn ole_link_formats_are_not_read() {
-        for name in ["Link Source", "ObjectLink", "OwnerLink", "Native", "Embed Source", "Link Source Descriptor"] {
+        for name in [
+            "Link Source",
+            "ObjectLink",
+            "OwnerLink",
+            "Native",
+            "Embed Source",
+            "Link Source Descriptor",
+            "Link",
+            "Hyperlink",
+            "DataObject",
+        ] {
             assert!(is_ignored_named_clipboard_format(name), "{name}");
         }
         for name in ["Rich Text Format", "XML Spreadsheet", "Biff12", "Csv", "Kingsoft Data Descriptor"] {
