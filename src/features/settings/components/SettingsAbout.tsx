@@ -67,7 +67,7 @@ const SettingsAbout = ({ t, appVersion, releaseChannel, portable, updateButton, 
                     <MessageSquare size={18} aria-hidden="true" />
                     <span className="settings-about-link-text">
                         <strong aria-live="polite">{emailCopied ? t("email_copied") : t("feedback")}</strong>
-                        <span>tiez@name666.top</span>
+                        <span>support@tiezapp.com</span>
                     </span>
                     {emailCopied ? <Check size={14} className="settings-about-link-end" aria-hidden="true" /> : <Copy size={14} className="settings-about-link-end" aria-hidden="true" />}
                 </button>

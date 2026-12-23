@@ -36,7 +36,7 @@ const SettingsFooter = ({
     setEmailCopied
 }: SettingsFooterProps) => {
     const copyEmail = () => {
-        navigator.clipboard.writeText('tiez@name666.top');
+        navigator.clipboard.writeText('support@tiezapp.com');
         setEmailCopied(true);
         setTimeout(() => setEmailCopied(false), 2000);
     };
