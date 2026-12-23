@@ -111,7 +111,7 @@ export const findInstalledAppPath = (apps: InstalledApp[], sourceApp: string): s
 const resolveSourceAppPathByName = async (sourceApp: string): Promise<string | null> => {
   const recorded = await invoke<string | null>("find_source_app_path", { sourceApp }).catch(() => null);
   if (recorded) return recorded;
-  // The Windows scan runs PowerShell and returns AppIDs, so only macOS falls back to it.
+  // The Windows scan returns AppIDs, so only macOS falls back to it.
   if (!isMacPlatform()) return null;
   installedAppsRequest ??= invoke<InstalledApp[]>("scan_installed_apps").catch(() => []);
   return findInstalledAppPath(await installedAppsRequest, sourceApp);
