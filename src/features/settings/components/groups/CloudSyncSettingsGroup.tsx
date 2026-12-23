@@ -309,6 +309,7 @@ const CloudSyncSettingsGroup = ({
                     })()}
 
                     <h4 className="settings-section-title">{t("cloud_sync_content_scope")}</h4>
+                    <p className="settings-section-desc">{t("cloud_sync_preferences_desc")}</p>
                     <div className="setting-item">
                         <LabelWithHint
                             label={t("cloud_sync_sync_text")}

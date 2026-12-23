@@ -605,6 +605,25 @@ fn is_setting_sync_eligible(key: &str) -> bool {
             | "app.quick_paste_modifier"
             | "app.use_win_v_shortcut"
             | "app.pre_win_v_hotkey"
+            // A path or an app on this computer; it means nothing on another.
+            | "app.custom_background"
+            | "app.custom_background_opacity"
+            | "app.text"
+            | "app.rich_text"
+            | "app.image"
+            | "app.video"
+            | "app.code"
+            | "app.url"
+            | "app.file"
+            | "app.app_cleanup_policies"
+            // How TieZ behaves on this computer, partly one platform only.
+            | "app.paste_method"
+            | "app.hide_dock_icon"
+            | "app.hide_tray_icon"
+            | "app.edge_docking"
+            | "app.window_pinned"
+            | "app.receive_beta_updates"
+            | crate::database::AUTOSTART_PENDING_KEY
     )
 }
 
@@ -4759,6 +4778,41 @@ mod tests {
             "app.pre_win_v_hotkey",
         ] {
             assert!(!super::is_setting_sync_eligible(key), "{key}");
+        }
+    }
+    #[test]
+    fn settings_of_this_computer_stay_local_and_preferences_sync() {
+        for key in [
+            "app.custom_background",
+            "app.custom_background_opacity",
+            "app.text",
+            "app.rich_text",
+            "app.image",
+            "app.video",
+            "app.code",
+            "app.url",
+            "app.app_cleanup_policies",
+            "app.paste_method",
+            "app.hide_dock_icon",
+            "app.hide_tray_icon",
+            "app.edge_docking",
+            "app.window_pinned",
+            "app.receive_beta_updates",
+            crate::database::AUTOSTART_PENDING_KEY,
+        ] {
+            assert!(!super::is_setting_sync_eligible(key), "{key}");
+        }
+        for key in [
+            "app.theme",
+            "app.color_mode",
+            "app.language",
+            "app.clipboard_item_font_size",
+            "app.compact_mode",
+            "app.sound_enabled",
+            "app.persistent_limit",
+            "app.cleanup_rules",
+        ] {
+            assert!(super::is_setting_sync_eligible(key), "{key}");
         }
     }
     #[test]
