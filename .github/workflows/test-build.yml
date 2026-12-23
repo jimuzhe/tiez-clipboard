@@ -95,6 +95,9 @@ jobs:
           fi
 
       - name: Build macOS DMG
+        env:
+          # As in the release workflows: keep the DMG window layout under CI=true.
+          TAURI_BUNDLER_DMG_IGNORE_CI: "true"
         run: npx tauri build --bundles dmg
       - name: Upload macOS DMG artifact
         uses: actions/upload-artifact@v4
