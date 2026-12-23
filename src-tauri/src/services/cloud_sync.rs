@@ -595,6 +595,16 @@ fn is_setting_sync_eligible(key: &str) -> bool {
             // Startup differs per platform: on by default on Windows, off on macOS.
             | "app.silent_start"
             | "app.silent_start_mac_reset"
+            // Shortcuts differ per platform and per device: a Mac's Command+1
+            // replaced a Windows PC's Alt+1, which then did nothing (#246).
+            | "app.hotkey"
+            | "app.sequential_hotkey"
+            | "app.plain_paste_hotkey"
+            | "app.rich_paste_hotkey"
+            | "app.search_hotkey"
+            | "app.quick_paste_modifier"
+            | "app.use_win_v_shortcut"
+            | "app.pre_win_v_hotkey"
     )
 }
 
@@ -4735,6 +4745,21 @@ mod tests {
         // Per device: a Windows peer's 「后台启动」 must not hide a Mac's window.
         assert!(!super::is_setting_sync_eligible("app.silent_start"));
         assert!(!super::is_setting_sync_eligible(crate::app::setup::SILENT_START_MAC_RESET_KEY));
+    }
+    #[test]
+    fn shortcuts_stay_local() {
+        for key in [
+            "app.hotkey",
+            "app.sequential_hotkey",
+            "app.plain_paste_hotkey",
+            "app.rich_paste_hotkey",
+            "app.search_hotkey",
+            "app.quick_paste_modifier",
+            "app.use_win_v_shortcut",
+            "app.pre_win_v_hotkey",
+        ] {
+            assert!(!super::is_setting_sync_eligible(key), "{key}");
+        }
     }
     #[test]
     fn a_named_phone_entry_syncs_with_its_name() {
