@@ -4,10 +4,12 @@
 //! quarantine yet (App Translocation), TieZ runs from a read-only path that
 //! goes away later: launch at login and updates cannot work from there.
 
+#[cfg(any(target_os = "macos", test))]
 use std::path::Path;
 
 /// `read_only` tells whether the volume holding `exe` is mounted read-only.
 /// A writable external drive under /Volumes is a real install location.
+#[cfg(any(target_os = "macos", test))]
 pub fn is_temporary_location(exe: &Path, read_only: impl FnOnce(&Path) -> bool) -> bool {
     let path = exe.to_string_lossy();
     if path.contains("/AppTranslocation/") {

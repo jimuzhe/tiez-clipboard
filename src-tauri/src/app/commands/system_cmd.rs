@@ -1352,7 +1352,7 @@ pub fn request_macos_permissions() -> bool {
 /// Opened from the DMG or a download still in quarantine (macOS).
 #[tauri::command]
 pub fn is_running_from_temporary_location() -> bool {
-    crate::infrastructure::macos_api::install_location::running_from_temporary_location()
+    crate::infrastructure::install_location::running_from_temporary_location()
 }
 
 /// Opens the Applications folder for the user to drag TieZ into, then quits:

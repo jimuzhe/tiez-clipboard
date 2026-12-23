@@ -1033,7 +1033,7 @@ fn setup_main_window(app: &App, s: &StartupSettings) {
     // user to install TieZ to Applications first.
     let should_show_main = !is_autostart
         && (!s.silent_start
-            || crate::infrastructure::macos_api::install_location::running_from_temporary_location());
+            || crate::infrastructure::install_location::running_from_temporary_location());
 
     if should_show_main {
         if let Some(window) = app.get_webview_window("main") {
@@ -1137,7 +1137,7 @@ fn enable_autostart_on_first_run(app_handle: &AppHandle, db_state: &DbState) {
     }
     // Run from the mounted DMG or a quarantine copy (App Translocation): the
     // path is temporary, so wait for a start from the installed location.
-    if crate::infrastructure::macos_api::install_location::running_from_temporary_location() {
+    if crate::infrastructure::install_location::running_from_temporary_location() {
         return;
     }
     use crate::app::commands::system_cmd::{apply_autostart, is_autostart_enabled};
@@ -1175,7 +1175,7 @@ fn migrate_macos_login_item(app_handle: &AppHandle) {
     if cfg!(debug_assertions) || !login_item::available() {
         return;
     }
-    if crate::infrastructure::macos_api::install_location::running_from_temporary_location() {
+    if crate::infrastructure::install_location::running_from_temporary_location() {
         return;
     }
     let autolaunch = app_handle.autolaunch();
