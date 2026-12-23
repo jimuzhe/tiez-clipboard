@@ -847,7 +847,16 @@ fn toggle_window_windows(app: &AppHandle) {
                 if pinned {
                     WindowExt::show_window_no_activate(HWND(hwnd_raw.0));
                 } else {
-                    WindowExt::show_window_no_activate_normal(HWND(hwnd_raw.0));
+                    let hwnd = HWND(hwnd_raw.0);
+                    WindowExt::show_window_no_activate_normal(hwnd);
+                    // Excel's filter panel is top-most and would cover TieZ
+                    // (#257): stay above it until the user switches apps
+                    // (window_tracker) or TieZ is shown again.
+                    let raise = WindowExt::is_under_front_app_popup(hwnd);
+                    crate::global_state::RAISED_OVER_POPUP.store(raise, Ordering::SeqCst);
+                    if raise {
+                        WindowExt::set_topmost_no_activate(hwnd, true);
+                    }
                 }
             } else {
                 let _ = window.show();

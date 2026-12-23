@@ -1,4 +1,4 @@
-use crate::global_state::LAST_ACTIVE_HWND;
+use crate::global_state::{LAST_ACTIVE_HWND, RAISED_OVER_POPUP, WINDOW_PINNED};
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use windows::Win32::Foundation::CloseHandle;
@@ -164,6 +164,15 @@ fn is_own_process_window(hwnd: HWND) -> bool {
     process_id != 0 && process_id == unsafe { GetCurrentProcessId() }
 }
 
+fn same_process(a: HWND, b: HWND) -> bool {
+    let pid = |hwnd: HWND| {
+        let mut id = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut id)) };
+        id
+    };
+    pid(a) == pid(b)
+}
+
 pub fn is_window_visible(hwnd: HWND) -> bool {
     if hwnd.0.is_null() {
         return false;
@@ -232,7 +241,13 @@ unsafe extern "system" fn event_hook_callback(
         }
 
         // Only store valid user windows (this is the "Save" part)
-        LAST_ACTIVE_HWND.store(hwnd.0 as usize, Ordering::SeqCst);
+        let previous = LAST_ACTIVE_HWND.swap(hwnd.0 as usize, Ordering::SeqCst);
+        if !same_process(HWND(previous as *mut core::ffi::c_void), hwnd)
+            && RAISED_OVER_POPUP.swap(false, Ordering::SeqCst)
+            && !WINDOW_PINNED.load(Ordering::Relaxed)
+        {
+            crate::app::hooks::lower_main_window_behind(hwnd);
+        }
         // println!("[DEBUG] Hook captured last focus HWND: {}", hwnd.0);
     }
 }

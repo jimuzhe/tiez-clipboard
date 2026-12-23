@@ -38,6 +38,16 @@ pub fn remember_main_hwnd(window: &tauri::WebviewWindow) {
     }
 }
 
+/// The user switched to `front`: the main window, raised over the previous
+/// app's panel, goes back to being a normal window behind it.
+#[cfg(target_os = "windows")]
+pub fn lower_main_window_behind(front: HWND) {
+    let main = HWND(MAIN_HWND.load(Ordering::Relaxed) as *mut _);
+    if !main.0.is_null() {
+        WindowExt::drop_topmost_behind(main, front);
+    }
+}
+
 #[cfg(any(target_os = "windows", test))]
 fn is_recording_clear_key(vk: u32) -> bool {
     matches!(vk, 0x08 | 0x2E)
