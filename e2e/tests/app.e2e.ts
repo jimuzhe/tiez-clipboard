@@ -790,6 +790,39 @@ test('标签：搜索框下拉和编辑标签时，都列出当前记录上没�
   await expect.poll(suggestions).toContain('旅行');
 });
 
+test('列表：隐藏窗口后回到顶部；窗口开着时只是重新获得焦点，位置不变', async ({ app, browser }) => {
+  await browser.setViewport({ width: 420, height: 700 });
+  await app.open('/?stress=60');
+  await expect.poll(() => browser.evaluate(() => (window as any).__listenerCount('clipboard-hidden'))).toBeGreaterThan(0);
+  const scrollTop = () =>
+    browser.evaluate(() => Math.round(document.querySelector('[data-virtuoso-scroller]')?.scrollTop ?? -1));
+  const send = (name: string) =>
+    browser.evaluate((event: string) => {
+      for (const cb of [...((window as any).__tiezEventHandlers.get(event) ?? [])]) cb({ payload: null });
+      return null;
+    }, name);
+  // The list has to be laid out before it can scroll that far.
+  await expect
+    .poll(() => browser.evaluate(() => document.querySelector('[data-virtuoso-scroller]')?.scrollHeight ?? 0))
+    .toBeGreaterThan(3000);
+  await browser.evaluate(() => {
+    document.querySelector('[data-virtuoso-scroller]')!.scrollTop = 1200;
+    return null;
+  });
+  await sleep(300);
+  expect(await scrollTop()).toBeGreaterThan(1000);
+
+  await send('clipboard-shown');
+  await sleep(400);
+  expect(await scrollTop()).toBeGreaterThan(1000);
+
+  await send('clipboard-hidden');
+  await expect.poll(scrollTop).toBe(0);
+  await send('clipboard-shown');
+  await sleep(400);
+  expect(await scrollTop()).toBe(0);
+});
+
 // The tag list floats over the records: a see-through fill lets their text
 // show through the tag names. Keep in step with THEMES in src/shared/config/themes.ts.
 const THEME_IDS = ['mica', 'macos', 'acrylic', 'retro', 'sticky-note', 'paper', 'terminal', 'receipt', 'ink'];

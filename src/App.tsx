@@ -558,6 +558,17 @@ const App = () => {
     virtualListRef.current?.scrollToItem(0);
   }, []);
 
+  // Each opening starts at the newest entries (#295). Done on hiding, so the
+  // old position never flashes; "clipboard-shown" also comes when a visible
+  // window only regains focus, where the list must stay put.
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const unlisten = listen("clipboard-hidden", () => handleScrollTop());
+    return () => {
+      unlisten.then((off) => off()).catch(() => {});
+    };
+  }, [handleScrollTop]);
+
   const toggleGroup = (group: string) => {
     setCollapsedGroups(prev => ({
       ...prev,
