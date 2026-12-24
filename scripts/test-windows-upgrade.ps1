@@ -27,12 +27,70 @@ function Wait-Until($seconds, $message, [scriptblock]$test) {
 function Installed-Version { (Get-ItemProperty $uninstallKey -ErrorAction SilentlyContinue).DisplayVersion }
 function Stop-TieZ { Get-Process tiez-app -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1 }
 
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$ui = [System.Windows.Automation.AutomationElement]
+$scope = [System.Windows.Automation.TreeScope]
+$controls = [System.Windows.Automation.ControlType]
+function Find-All($root, $type) {
+    $root.FindAll($scope::Descendants, (New-Object System.Windows.Automation.PropertyCondition($ui::ControlTypeProperty, $type)))
+}
+function Find-Windows($process) {
+    $ui::RootElement.FindAll($scope::Children, (New-Object System.Windows.Automation.PropertyCondition($ui::ProcessIdProperty, $process.Id)))
+}
+# Never use Start-Process -Wait here: it also waits for everything the installer
+# starts, such as TieZ itself, which keeps running.
+function Fail-Open($process, $message) {
+    foreach ($window in (Find-Windows $process)) {
+        Write-Host "     window: $($window.Current.Name)"
+        foreach ($item in $window.FindAll($scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+            Write-Host "       $($item.Current.ControlType.ProgrammaticName): $($item.Current.Name)"
+        }
+    }
+    throw "FAILED: $message"
+}
+# Clicks through an installer like a user who accepts every default. Returns
+# whether each choice on the "already installed" page was selected.
+function Click-Through($path) {
+    $selected = $null
+    $setup = Start-Process $path -PassThru
+    $end = (Get-Date).AddSeconds(90)
+    while (-not $setup.HasExited) {
+        if ((Get-Date) -gt $end) { Fail-Open $setup 'the installer did not finish' }
+        Start-Sleep -Milliseconds 700
+        try {
+            foreach ($window in (Find-Windows $setup)) {
+                $radios = @(Find-All $window $controls::RadioButton)
+                if ($radios.Count -eq 2 -and $null -eq $selected) {
+                    $selected = @($radios | ForEach-Object {
+                        $isSelected = $_.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected
+                        Write-Host "     choice: $($_.Current.Name) = $isSelected"
+                        $isSelected
+                    })
+                }
+                $next = @(Find-All $window $controls::Button) |
+                    Where-Object { $_.Current.IsEnabled -and $_.Current.Name -match '^(OK|Next|Install|Finish)\b' } |
+                    Select-Object -First 1
+                if ($next) {
+                    Write-Host "     click: $($next.Current.Name)"
+                    $next.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                    break
+                }
+            }
+        } catch {
+            # The page changed while it was being read; look again.
+            Write-Host "     retry: $($_.Exception.Message)"
+        }
+    }
+    , $selected
+}
+
 function Install-Old {
-    Start-Process $oldSetup -ArgumentList '/S' -Wait
+    Click-Through $oldSetup | Out-Null
     Assert ((Installed-Version) -eq '0.3.3') '0.3.3 is installed'
-    Start-Process $exe
+    if (-not (Get-Process tiez-app -ErrorAction SilentlyContinue)) { Start-Process $exe }
     Wait-Until 40 'the 0.3.3 database' { Test-Path $database }
     Start-Sleep 4
+    Assert ([bool](Get-Process tiez-app -ErrorAction SilentlyContinue)) '0.3.3 is running'
     # What a user may keep next to the program, and "start with Windows".
     New-Item -ItemType Directory -Force (Join-Path $installDir 'my-data') | Out-Null
     Set-Content (Join-Path $installDir 'my-data\keep.txt') 'keep'
@@ -55,58 +113,21 @@ Assert ((Get-FileHash $oldSetup -Algorithm SHA256).Hash -eq $oldSha) 'downloaded
 
 Write-Host "`n== Update from inside the app =="
 Install-Old
-Assert ([bool](Get-Process tiez-app -ErrorAction SilentlyContinue)) '0.3.3 is running'
-# The arguments the updater in 0.3.3 passes.
-Start-Process $NewSetup -ArgumentList '/P', '/R', '/UPDATE', '/ARGS' -Wait
+# The arguments the updater in 0.3.3 passes. Nothing may need a click.
+$update = Start-Process $NewSetup -ArgumentList '/P', '/R', '/UPDATE', '/ARGS' -PassThru
+if (-not $update.WaitForExit(90000)) { Fail-Open $update 'the update did not finish by itself' }
 Assert-Upgraded
-Wait-Until 20 'the new version to start by itself' { Get-Process tiez-app -ErrorAction SilentlyContinue }
-Assert $true 'the new version started by itself'
+Assert ([bool](Get-Process tiez-app -ErrorAction SilentlyContinue)) 'the new version started by itself'
 
 Write-Host "`n== Double-click the new installer =="
 Stop-TieZ
-Start-Process (Join-Path $installDir 'uninstall.exe') -ArgumentList '/S' -Wait
-Wait-Until 40 'the uninstall to finish' { -not (Test-Path $installDir) }
+Start-Process (Join-Path $installDir 'uninstall.exe') -ArgumentList '/S'
+Wait-Until 60 'the uninstall to finish' { -not (Test-Path $installDir) }
 Start-Sleep 8
 Install-Old
-Stop-TieZ
-
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-$ui = [System.Windows.Automation.AutomationElement]
-function Find-All($root, $type) {
-    $condition = New-Object System.Windows.Automation.PropertyCondition($ui::ControlTypeProperty, $type)
-    $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
-}
-$setup = Start-Process $NewSetup -PassThru
-$byProcess = New-Object System.Windows.Automation.PropertyCondition($ui::ProcessIdProperty, $setup.Id)
-$sawChoice = $false
-$end = (Get-Date).AddSeconds(120)
-while (-not $setup.HasExited -and (Get-Date) -lt $end) {
-    Start-Sleep -Milliseconds 700
-    $window = $ui::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children, $byProcess)
-    if (-not $window) { continue }
-    try {
-        $radios = @(Find-All $window ([System.Windows.Automation.ControlType]::RadioButton))
-        if ($radios.Count -eq 2 -and -not $sawChoice) {
-            $sawChoice = $true
-            $selected = $radios | ForEach-Object {
-                $_.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected
-            }
-            $radios | ForEach-Object { Write-Host "     choice: $($_.Current.Name)" }
-            Assert (-not $selected[0] -and $selected[1]) 'installing over the old version is preselected'
-        }
-        $next = @(Find-All $window ([System.Windows.Automation.ControlType]::Button)) |
-            Where-Object { $_.Current.IsEnabled -and $_.Current.Name -match '^(OK|Next|Install|Finish)\b' } |
-            Select-Object -First 1
-        if ($next) {
-            Write-Host "     click: $($next.Current.Name)"
-            $next.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-        }
-    } catch [System.Windows.Automation.ElementNotAvailableException] {
-        # The page changed while it was being read; look again.
-    }
-}
-Assert $setup.HasExited 'the installer finished'
-Assert $sawChoice 'the "already installed" page was shown'
+$selected = Click-Through $NewSetup
+Assert ($null -ne $selected) 'the "already installed" page was shown'
+Assert (-not $selected[0] -and $selected[1]) 'installing over the old version is preselected'
 Assert-Upgraded
 Stop-TieZ
 Write-Host "`nBoth ways to upgrade work."
