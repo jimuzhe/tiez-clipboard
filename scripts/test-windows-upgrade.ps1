@@ -170,8 +170,10 @@ Assert ([bool](Get-Process tiez-app -ErrorAction SilentlyContinue)) 'the new ver
 Write-Host "`n== Double-click the new installer =="
 Stop-TieZ
 Start-Process (Join-Path $installDir 'uninstall.exe') -ArgumentList '/S'
-Wait-Until 60 'the uninstall to finish' { -not (Test-Path $installDir) }
+# The folder itself stays, because the uninstaller keeps files it did not install.
+Wait-Until 60 'the uninstall to finish' { -not (Test-Path $exe) -and -not (Test-Path $uninstallKey) }
 Start-Sleep 8
+Remove-Item -Recurse -Force $installDir, (Split-Path $database) -ErrorAction SilentlyContinue
 Install-Old
 $selected = Click-Through $NewSetup
 Assert ($null -ne $selected) 'the "already installed" page was shown'
