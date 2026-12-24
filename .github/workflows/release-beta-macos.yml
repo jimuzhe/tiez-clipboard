@@ -124,6 +124,9 @@ jobs:
           releaseDraft: true
           prerelease: true
 
+      - name: check update signature
+        run: node scripts/check-updater-signature.mjs
+
       - name: Upload beta bundles
         uses: actions/upload-artifact@v4
         with:

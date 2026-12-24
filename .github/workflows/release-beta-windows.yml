@@ -59,6 +59,9 @@ jobs:
           prerelease: true
           args: --config src-tauri/tauri.windows.conf.json
 
+      - name: check update signature
+        run: node scripts/check-updater-signature.mjs
+
       - name: Upload beta bundles
         uses: actions/upload-artifact@v4
         with:

@@ -123,3 +123,6 @@ jobs:
           releaseBody: 'See the assets to download and install this version.'
           releaseDraft: true
           prerelease: false
+
+      - name: check update signature
+        run: node scripts/check-updater-signature.mjs

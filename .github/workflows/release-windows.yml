@@ -68,6 +68,9 @@ jobs:
           prerelease: false
           args: ${{ matrix.args }}
 
+      - name: check update signature
+        run: node scripts/check-updater-signature.mjs
+
       - name: build portable bundle
         shell: powershell
         run: npm run build:portable

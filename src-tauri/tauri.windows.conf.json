@@ -1,5 +1,10 @@
 {
   "identifier": "com.tiez.app",
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY5QjdEQTdCMjgxMEVEMkMKUldRczdSQW9lOXEzYWNDQm1DR3Y3Y2NlZjhFZ2hjRzcyejRuZ25rYUVJZm1sQ1FQM1hIWXdIMkQK"
+    }
+  },
   "bundle": {
     "targets": ["nsis"],
     "icon": [
