@@ -1,7 +1,7 @@
 /*
  * Windows 11 DWM clips the HWND to the system corner. Fill the client as a
  * rectangle so the square WebView background is not visible in the four
- * corners. macOS keeps each theme's --shell-radius.
+ * corners. macOS has its own radius (platform-macos.css).
  */
 html.platform-windows,
 body.platform-windows {

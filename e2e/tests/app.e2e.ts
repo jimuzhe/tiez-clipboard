@@ -899,6 +899,28 @@ test('标签编辑框和标签菜单：每个主题的浅色和深色下，圆�
   expect(tooRound).toEqual([]);
 });
 
+// macOS cuts the window to a 16pt corner. A border drawn with a smaller radius
+// runs outside that cut and disappears in the corners.
+test('Mac 主窗口：每个主题的浅色和深色下，外框圆角都和系统窗口一致', async ({ app, browser }) => {
+  await browser.addInitScript(() => {
+    Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });
+  });
+  const wrong: string[] = [];
+  // Mica is Windows only; a Mac shows the macOS theme instead.
+  for (const theme of THEME_IDS.filter((id) => id !== 'mica')) {
+    for (const mode of ['light', 'dark']) {
+      await app.open(`/?set=app.theme:${theme},app.color_mode:${mode}`);
+      const themed = () => browser.evaluate((t: string) => document.body.classList.contains(`theme-${t}`), theme);
+      await expect.poll(themed).toBe(true);
+      const radii = await browser.evaluate(() =>
+        [document.documentElement, document.body, document.getElementById('root')!].map((e) => getComputedStyle(e).borderTopLeftRadius).join(' '),
+      );
+      if (radii !== '16px 16px 16px') wrong.push(`${theme} ${mode} ${radii}`);
+    }
+  }
+  expect(wrong).toEqual([]);
+});
+
 // Only a press and release on the same record pastes it.
 test('记录：在别处按下、到记录上松开不会粘贴', async ({ app, browser }) => {
   await app.open('/');
