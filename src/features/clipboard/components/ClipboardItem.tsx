@@ -1,5 +1,5 @@
 import { getAppliedNativePalette } from "../../../shared/config/themes";
-import { useRef, useId, useEffect, useLayoutEffect, useState, useMemo, memo } from "react";
+import { useRef, useId, useEffect, useLayoutEffect, useState, useMemo, useCallback, memo } from "react";
 import { createPortal } from "react-dom";
 import type { CSSProperties } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -28,10 +28,6 @@ import {
     Video,
     Sparkles,
     Loader2,
-    FileArchive,
-    Music,
-    FileCode,
-    Cpu,
     Files,
     ImageOff,
     FileQuestion,
@@ -48,7 +44,17 @@ import {
     getTagTextColor
 } from "../../../shared/lib/utils";
 import HtmlContent from "../../../shared/components/HtmlContent";
+import FileTypeIcon from "../../../shared/components/FileTypeIcon";
 import { toTauriLocalImageSrc } from "../../../shared/lib/localImageSrc";
+import {
+    describeFileKind,
+    formatFileSize,
+    getFilesMetadata,
+    peekFileMetadata,
+    splitFilePath,
+    type FileMetadata
+} from "../../../shared/lib/fileMeta";
+import { parseStandaloneColor } from "../../../shared/lib/colorPreview";
 import { originalImageSrc, useImageThumbnail, useVideoThumbnail } from "../../../shared/hooks/useImageThumbnail";
 
 // The wide two-column layout shows the entry in its detail pane, so the
@@ -56,18 +62,29 @@ import { originalImageSrc, useImageThumbnail, useVideoThumbnail } from "../../..
 const isSplitViewActive = () => document.body.classList.contains("split-view-active");
 
 // Snapshots that failed or timed out once go straight to HTML rendering on later
-// mounts; otherwise each remount retried, waited 700ms and flipped again.
+// mounts; keyed by compact hash+length so multi-MB SVG data URLs aren't retained.
 const failedSnapshotSrcs = new Set<string>();
+const failedSnapshotKey = (src: string): string => {
+    let hash = 2166136261;
+    for (let i = 0; i < src.length; i++) {
+        hash ^= src.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+    }
+    return `${(hash >>> 0).toString(36)}:${src.length}`;
+};
+const hasFailedSnapshot = (src: string) => failedSnapshotSrcs.has(failedSnapshotKey(src));
 const rememberFailedSnapshot = (src: string) => {
+    const key = failedSnapshotKey(src);
     if (failedSnapshotSrcs.size >= 200) {
         const oldest = failedSnapshotSrcs.values().next().value;
         if (oldest !== undefined) failedSnapshotSrcs.delete(oldest);
     }
-    failedSnapshotSrcs.add(src);
+    failedSnapshotSrcs.add(key);
 };
 import { getRichTextSnapshotDataUrl } from "../../../shared/lib/richTextSnapshot";
 import { getFileIcon as getSystemFileIcon, peekFileIcon } from "../../../shared/lib/fileIcon";
-import { getSourceAppIcon, peekSourceAppIcon } from "../../../shared/lib/sourceAppIcon";
+import { getSourceIcon, peekSourceIcon } from "../../../shared/lib/sourceAppIcon";
+import { sourceDisplayName } from "../../../shared/lib/sourceName";
 import { stripRichStorageMarkers } from "../../../shared/lib/repairHtmlFragment";
 import { registerCompactPreviewControls } from "../lib/compactPreviewControls";
 import { isAnimatedGifSrc, isSpreadsheetLikeSource, richHtmlLooksTabular } from "../lib/richPreview";
@@ -83,6 +100,7 @@ import {
 import { openPinStickerWindow } from "../lib/pinStickerControls";
 import { activateForInput } from "../../../shared/lib/focus";
 import { getNotePlaceholder, isMacPlatform, isWindowsPlatform } from "../../../shared/lib/platform";
+import { useOpenMenu } from "../../../shared/hooks/useOpenMenu";
 import { setupDragDataTransfer, createDragGhostBadge, hiddenDragLabel, shouldHideAfterExternalDrop, isShortenedForList, nativeDragPayload } from "../lib/dragDrop";
 
 const COMPACT_PREVIEW_LABEL = "compact-preview";
@@ -93,7 +111,6 @@ const COMPACT_PREVIEW_FALLBACK_MS = 220;
 const COMPACT_PREVIEW_READY_GRACE_MS = 600;
 const RICH_IMAGE_FALLBACK_PREFIX = "<!--TIEZ_RICH_IMAGE:";
 const RICH_IMAGE_FALLBACK_SUFFIX = "-->";
-const STANDALONE_COLOR_RE = /^(#(?:[0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})|(?:rgb|hsl)a?\(\s*[^)]+\s*\))$/i;
 const COMPACT_PREVIEW_DEBUG = false;
 const IS_MACOS =
     typeof navigator !== "undefined" &&
@@ -154,20 +171,6 @@ const resolveRichImageSrc = (payload?: string): string | null => {
     if (value.startsWith("data:image/")) return value;
     if (/^https?:\/\/asset\.localhost\//i.test(value)) return value;
     return toTauriLocalImageSrc(value);
-};
-
-
-const getStandaloneColorValue = (contentType: string, content: string): string | null => {
-    if (contentType !== "text" && contentType !== "code") {
-        return null;
-    }
-
-    const normalized = content.trim();
-    if (!normalized || normalized.includes("\n")) {
-        return null;
-    }
-
-    return STANDALONE_COLOR_RE.test(normalized) ? normalized : null;
 };
 
 let compactPreviewWindow: WebviewWindow | null = null;
@@ -791,50 +794,13 @@ const renderSourceAppIcon = (iconSrc: string | null, contentType: string, source
     );
 };
 
-const getFallbackFileIcon = (filePath: string) => {
-    const ext = filePath.split('.').pop()?.toLowerCase();
-    switch (ext) {
-        case 'zip':
-        case 'rar':
-        case '7z':
-        case 'tar':
-        case 'gz':
-            return <FileArchive size={20} />;
-        case 'mp3':
-        case 'wav':
-        case 'flac':
-        case 'm4a':
-            return <Music size={20} />;
-        case 'exe':
-        case 'msi':
-        case 'bat':
-        case 'sh':
-            return <Cpu size={20} />;
-        case 'pdf':
-        case 'doc':
-        case 'docx':
-        case 'ppt':
-        case 'pptx':
-        case 'xls':
-        case 'xlsx':
-            return <FileText size={20} />;
-        case 'js':
-        case 'ts':
-        case 'tsx':
-        case 'jsx':
-        case 'py':
-        case 'rs':
-        case 'c':
-        case 'cpp':
-        case 'go':
-        case 'java':
-        case 'html':
-        case 'css':
-        case 'json':
-            return <FileCode size={20} />;
-        default:
-            return <File size={20} />;
+const buildCachedFileMetadataMap = (paths: readonly string[]) => {
+    const map = new Map<string, FileMetadata | null>();
+    for (const p of paths) {
+        const cached = peekFileMetadata(p);
+        if (cached !== undefined) map.set(p, cached);
     }
+    return map;
 };
 
 const ClipboardItem = ({
@@ -972,13 +938,17 @@ const ClipboardItem = ({
     // press here: one that began on something that then went away (the
     // search box's tag list, a menu) used to paste whatever row it ended on.
     const pressedHereRef = useRef(false);
-    const [sourceAppIcon, setSourceAppIcon] = useState<string | null>(() => peekSourceAppIcon(item.source_app_path) ?? null);
+    const [sourceAppIcon, setSourceAppIcon] = useState<string | null>(() => peekSourceIcon(item.source_app, item.source_app_path) ?? null);
+    const sourceName = sourceDisplayName(item.source_app, t("source_mobile"));
     const filePaths = useMemo(
         () => item.content_type === "file" ? item.content.split('\n').filter((p) => p.trim()) : [],
         [item.content, item.content_type]
     );
     const singleFilePath = filePaths.length === 1 ? filePaths[0] : null;
     const [fileIcon, setFileIcon] = useState<string | null>(() => peekFileIcon(singleFilePath) ?? null);
+    const [fileMetaMap, setFileMetaMap] = useState<Map<string, FileMetadata | null>>(() =>
+        buildCachedFileMetadataMap(filePaths)
+    );
     const isComposing = useRef(false);
     const richSnapshotImgRef = useRef<HTMLImageElement | null>(null);
     const richSnapshotFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1007,8 +977,13 @@ const ClipboardItem = ({
             .slice(0, 14);
     }, [isEditingTags, item.tags, localTagInput, tagSuggestions]);
 
-    useEffect(() => {
+    const reorderCleanupRef = useRef<(() => void) | null>(null);
+
+    const attachReorderFinishListeners = useCallback(() => {
+        reorderCleanupRef.current?.();
         const finishReorder = () => {
+            reorderCleanupRef.current?.();
+            reorderCleanupRef.current = null;
             if (!isReorderingRef.current) return;
             isReorderingRef.current = false;
             setIsReordering(false);
@@ -1022,9 +997,16 @@ const ClipboardItem = ({
         };
         window.addEventListener("pointerup", finishReorder, true);
         window.addEventListener("pointercancel", finishReorder, true);
-        return () => {
+        reorderCleanupRef.current = () => {
             window.removeEventListener("pointerup", finishReorder, true);
             window.removeEventListener("pointercancel", finishReorder, true);
+        };
+    }, []);
+
+    useEffect(() => {
+        return () => {
+            reorderCleanupRef.current?.();
+            reorderCleanupRef.current = null;
             if (dragReleaseTimerRef.current) clearTimeout(dragReleaseTimerRef.current);
             if (dragGhostFrameRef.current !== null) cancelAnimationFrame(dragGhostFrameRef.current);
             dragGhostRef.current?.remove();
@@ -1088,6 +1070,7 @@ const ClipboardItem = ({
     }, [isEditingTags, onTagEditCancel]);
 
     const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+    useOpenMenu(isMoreMenuOpen);
     const [menuPos, setMenuPos] = useState<{ top?: number; bottom?: number; right: number; placement: 'top' | 'bottom' } | null>(null);
     const moreButtonRef = useRef<HTMLButtonElement | null>(null);
     const moreMenuRef = useRef<HTMLDivElement | null>(null);
@@ -1197,7 +1180,7 @@ const ClipboardItem = ({
         compactMode,
         richTextSnapshotRenderMaxHeight
     ]);
-    const effectiveRichTextSnapshotSrc = !snapshotFailed && !(richTextSnapshotSrc && failedSnapshotSrcs.has(richTextSnapshotSrc))
+    const effectiveRichTextSnapshotSrc = !snapshotFailed && !(richTextSnapshotSrc && hasFailedSnapshot(richTextSnapshotSrc))
         ? richTextSnapshotSrc
         : null;
     const effectiveRichImageFallbackSrc = !richImageFallbackFailed
@@ -1225,15 +1208,15 @@ const ClipboardItem = ({
     const overlayMetaInPreview =
         !compactMode && !isEditingTags && !isEditingNote && visibleTagCount > 0 && !item.note;
     const showFlowMetaFooter = !compactMode && hasMetaFooter && !overlayMetaInPreview;
-    const standaloneColorValue = useMemo(
-        () => getStandaloneColorValue(item.content_type, item.content),
+    const parsedColor = useMemo(
+        () => parseStandaloneColor(item.content_type, item.content),
         [item.content, item.content_type]
     );
 
+
     useEffect(() => {
         let cancelled = false;
-        const sourceAppPath = item.source_app_path?.trim();
-        const cachedIcon = peekSourceAppIcon(sourceAppPath);
+        const cachedIcon = peekSourceIcon(item.source_app, item.source_app_path);
 
         if (!showSourceAppIcon) {
             setSourceAppIcon(null);
@@ -1250,13 +1233,7 @@ const ClipboardItem = ({
         }
 
         setSourceAppIcon(null);
-        if (!sourceAppPath) {
-            return () => {
-                cancelled = true;
-            };
-        }
-
-        getSourceAppIcon(sourceAppPath).then((icon) => {
+        getSourceIcon(item.source_app, item.source_app_path).then((icon) => {
             if (!cancelled) {
                 setSourceAppIcon(icon);
             }
@@ -1265,7 +1242,7 @@ const ClipboardItem = ({
         return () => {
             cancelled = true;
         };
-    }, [item.source_app_path, showSourceAppIcon]);
+    }, [item.source_app, item.source_app_path, showSourceAppIcon]);
 
     useEffect(() => {
         let cancelled = false;
@@ -1296,6 +1273,38 @@ const ClipboardItem = ({
             cancelled = true;
         };
     }, [item.content_type, item.file_preview_exists, singleFilePath]);
+
+    useEffect(() => {
+        let cancelled = false;
+        if (item.content_type !== "file" || item.file_preview_exists === false || isSensitiveHidden || filePaths.length === 0) {
+            setFileMetaMap(new Map());
+            return () => {
+                cancelled = true;
+            };
+        }
+
+        const cached = buildCachedFileMetadataMap(filePaths);
+        if (cached.size === filePaths.length) {
+            setFileMetaMap(cached);
+            return () => {
+                cancelled = true;
+            };
+        }
+
+        if (cached.size > 0) {
+            setFileMetaMap(cached);
+        }
+
+        getFilesMetadata(filePaths).then((resolved) => {
+            if (!cancelled) {
+                setFileMetaMap(resolved);
+            }
+        });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [item.content_type, item.file_preview_exists, isSensitiveHidden, filePaths]);
 
     const compactPreviewEnabled =
         compactMode &&
@@ -1577,7 +1586,12 @@ const ClipboardItem = ({
 
     useEffect(() => {
         if (!compactPreviewEnabled) {
-            void hideCompactPreview();
+            const ownedRequestId = hoverRequestIdRef.current;
+            if (ownedRequestId != null && compactPreviewPendingRequestId === ownedRequestId) {
+                void hideCompactPreview();
+            } else {
+                cancelHoverPreview();
+            }
         }
     }, [compactPreviewEnabled]);
 
@@ -1618,14 +1632,29 @@ const ClipboardItem = ({
         }
 
         if (filePaths.length > 1) {
+            let totalBytes = 0;
+            let sizedCount = 0;
+            for (const p of filePaths) {
+                const m = fileMetaMap.get(p);
+                if (m?.exists && !m.is_dir && typeof m.size === "number") {
+                    totalBytes += m.size;
+                    sizedCount += 1;
+                }
+            }
+            const totalSizeLabel = sizedCount > 0 ? formatFileSize(totalBytes) : "";
+            const firstName = splitFilePath(filePaths[0]).fileName;
+
             return (
                 <div className="file-thumbnail-card" title={item.content}>
                     <div className="file-icon-wrapper">
                         <Files size={24} />
                     </div>
                     <div className="file-info-wrapper">
-                        <div className="file-name">{filePaths.length} {t('items')}</div>
-                        <div className="file-hint">{filePaths[0].split(/[\\/]/).pop()} ...</div>
+                        <div className="file-name-row">
+                            <span className="file-name">{filePaths.length} {t('items')}</span>
+                            {totalSizeLabel && <span className="file-size-badge">{totalSizeLabel}</span>}
+                        </div>
+                        <div className="file-hint">{firstName} ...</div>
                     </div>
                 </div>
             );
@@ -1646,10 +1675,13 @@ const ClipboardItem = ({
             );
         }
 
-        const fileName = filePath.split(/[\\/]/).pop();
-        // Keep the path's own separator: "/" on macOS used to show as "\\".
-        const separator = filePath.includes('\\') ? '\\' : '/';
-        const dirPath = filePath.split(/[\\/]/).slice(0, -1).join(separator);
+        const { fileName, dirPath, extension } = splitFilePath(filePath);
+        const singleMeta = fileMetaMap.get(filePath);
+        const sizeBadge = singleMeta?.exists
+            ? (singleMeta.is_dir
+                ? describeFileKind(extension, true, language)
+                : formatFileSize(singleMeta.size))
+            : "";
 
         return (
             <div className="file-thumbnail-card" title={item.content}>
@@ -1663,11 +1695,14 @@ const ClipboardItem = ({
                             draggable={false}
                         />
                     ) : (
-                        getFallbackFileIcon(filePath)
+                        <FileTypeIcon filePath={filePath} isDir={singleMeta?.is_dir} size={30} />
                     )}
                 </div>
                 <div className="file-info-wrapper">
-                    <div className="file-name">{fileName}</div>
+                    <div className="file-name-row">
+                        <span className="file-name">{fileName}</span>
+                        {sizeBadge && <span className="file-size-badge">{sizeBadge}</span>}
+                    </div>
                     <div className="file-hint">{dirPath}</div>
                 </div>
             </div>
@@ -2117,6 +2152,10 @@ const ClipboardItem = ({
                         grabX: 24,
                         grabY: 20,
                         scale,
+                        // The full entry may not have arrived yet (a quick
+                        // drag): the backend then reads it, so the drop never
+                        // gets the list's shortened copy.
+                        entryId: isShortenedForList(dragged) ? item.id : undefined,
                     };
                     void (async () => {
                         const unlisten = await listen<{ accepted: boolean; inside: boolean }>("native-drag-ended", (event) => {
@@ -2350,6 +2389,7 @@ const ClipboardItem = ({
                                 isDraggingRef.current = true;
                                 pointerDownPosRef.current = null;
                                 setIsReordering(true);
+                                attachReorderFinishListeners();
                                 void hideCompactPreview();
                                 dragControls.start(e);
                             }}
@@ -2361,9 +2401,9 @@ const ClipboardItem = ({
                     <div className="app-info">
                         {item.is_pinned && !dragControls && <Pin size={10} style={{ color: 'var(--accent-color)', marginRight: '-2px' }} />}
                         {showSourceAppIcon
-                            ? renderSourceAppIcon(sourceAppIcon, item.content_type, item.source_app)
+                            ? renderSourceAppIcon(sourceAppIcon, item.content_type, sourceName)
                             : getIcon(item.content_type)}
-                        <span>{item.source_app}</span>
+                        <span>{sourceName}</span>
                     </div>
                 </div>
 
@@ -2699,7 +2739,10 @@ const ClipboardItem = ({
                 )
             }
             <div className={`content-preview-shell${overlayMetaInPreview ? ' has-overlay-meta' : ''}`}>
-                <div data-content-type={item.content_type} className={`content-preview ${item.content_type === 'rich_text' ? 'rich-text' : ''} ${hidesFileCard || item.content_type === 'file' ? 'file-preview' : ''} ${isSensitiveHidden ? 'sensitive-blur' : ''}`}>
+                <div
+                    data-content-type={item.content_type}
+                    className={`content-preview ${item.content_type === 'rich_text' ? 'rich-text' : ''} ${hidesFileCard || item.content_type === 'file' ? 'file-preview' : ''} ${parsedColor && !isSensitiveHidden ? 'color-preview' : ''} ${isSensitiveHidden ? 'sensitive-blur' : ''}`}
+                >
                 {item.content_type === "image" ? (
                     <div
                         className="image-preview-frame"
@@ -2880,14 +2923,21 @@ const ClipboardItem = ({
                             }}
                         />
                     )
-                ) : standaloneColorValue && !isSensitiveHidden ? (
+                ) : parsedColor && !isSensitiveHidden ? (
                     <div className="color-code-preview">
                         <span
-                            className="color-code-swatch"
-                            style={{ background: standaloneColorValue }}
+                            className={`color-code-swatch${parsedColor.hasAlpha ? " has-alpha" : ""}`}
                             aria-hidden="true"
-                        />
-                        <span className="color-code-value">{standaloneColorValue}</span>
+                        >
+                            <span
+                                className="color-code-swatch-fill"
+                                style={{ background: parsedColor.cssColor }}
+                            />
+                        </span>
+                        <div className="color-code-info">
+                            <span className="color-code-value">{parsedColor.raw}</span>
+                            <span className="color-code-sub">{parsedColor.secondarySummary}</span>
+                        </div>
                     </div>
                 ) : (
                     isSensitiveHidden
@@ -3004,6 +3054,7 @@ export default memo(ClipboardItem, (prevProps, nextProps) => {
         prevProps.quickPasteHint?.slot === nextProps.quickPasteHint?.slot &&
         prevProps.quickPasteHint?.combo === nextProps.quickPasteHint?.combo &&
         prevProps.compactMode === nextProps.compactMode &&
+        prevProps.windowPinned === nextProps.windowPinned &&
         prevProps.theme === nextProps.theme &&
         prevProps.language === nextProps.language &&
         prevProps.tagInput === nextProps.tagInput &&

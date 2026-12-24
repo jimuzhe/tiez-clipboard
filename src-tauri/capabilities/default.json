@@ -11,7 +11,17 @@
     "core:app:allow-version",
     "core:app:default",
     "opener:default",
-    "opener:allow-open-url",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://tiez.name666.top/**"
+        },
+        {
+          "url": "https://github.com/jimuzhe/tiez-clipboard/**"
+        }
+      ]
+    },
     "core:event:default",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
@@ -34,8 +44,6 @@
     "core:window:allow-set-ignore-cursor-events",
     "core:window:allow-set-focusable",
     "core:path:default",
-    "fs:default",
-    "fs:read-all",
     "dialog:default",
     "dialog:allow-open",
     "window-state:default",

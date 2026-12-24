@@ -32,6 +32,7 @@ struct NativeDragEnded {
 }
 
 pub struct DragSourceIvars {
+    id: u64,
     app: AppHandle,
     window: Retained<NSWindow>,
 }
@@ -67,24 +68,39 @@ define_class!(
                 "native-drag-ended",
                 NativeDragEnded { accepted: operation.0 != 0, inside },
             );
-            // Let go of this source once its method has returned.
-            let _ = ivars.app.run_on_main_thread(|| {
-                ACTIVE_SOURCE.with(|source| source.borrow_mut().take());
+            // Let go of this specific source once its method has returned.
+            // Keying by session id prevents an earlier drag's deferred cleanup
+            // from freeing a newer drag's source (AppKit does not retain it).
+            let id = ivars.id;
+            let _ = ivars.app.run_on_main_thread(move || {
+                ACTIVE_SOURCES.with(|sources| {
+                    sources.borrow_mut().remove(&id);
+                });
             });
         }
     }
 );
 
 impl DragSource {
-    fn new(mtm: MainThreadMarker, app: AppHandle, window: Retained<NSWindow>) -> Retained<Self> {
-        let this = mtm.alloc::<Self>().set_ivars(DragSourceIvars { app, window });
+    fn new(
+        mtm: MainThreadMarker,
+        id: u64,
+        app: AppHandle,
+        window: Retained<NSWindow>,
+    ) -> Retained<Self> {
+        let this = mtm
+            .alloc::<Self>()
+            .set_ivars(DragSourceIvars { id, app, window });
         unsafe { msg_send![super(this), init] }
     }
 }
 
+static NEXT_DRAG_SOURCE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 thread_local! {
-    /// The source of the drag in progress: AppKit doesn't keep it alive.
-    static ACTIVE_SOURCE: RefCell<Option<Retained<DragSource>>> = const { RefCell::new(None) };
+    /// Sources of drags in progress: AppKit doesn't keep them alive.
+    static ACTIVE_SOURCES: RefCell<std::collections::HashMap<u64, Retained<DragSource>>> =
+        RefCell::new(std::collections::HashMap::new());
 }
 
 fn pasteboard_writers(request: &NativeDragRequest) -> Vec<Retained<ProtocolObject<dyn NSPasteboardWriting>>> {
@@ -181,13 +197,16 @@ pub fn start(window: &tauri::WebviewWindow, request: NativeDragRequest) -> Resul
         })
         .collect();
 
-    let source = DragSource::new(mtm, window.app_handle().clone(), ns_window.clone());
+    let id = NEXT_DRAG_SOURCE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let source = DragSource::new(mtm, id, window.app_handle().clone(), ns_window.clone());
     let session = view.beginDraggingSessionWithItems_event_source(
         &NSArray::from_retained_slice(&items),
         &event,
         ProtocolObject::from_ref(&*source),
     );
     session.setAnimatesToStartingPositionsOnCancelOrFail(true);
-    ACTIVE_SOURCE.with(|active| *active.borrow_mut() = Some(source));
+    ACTIVE_SOURCES.with(|active| {
+        active.borrow_mut().insert(id, source);
+    });
     Ok(())
 }

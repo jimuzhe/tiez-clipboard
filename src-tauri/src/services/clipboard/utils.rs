@@ -94,18 +94,85 @@ fn normalize_remote_img_url(src: &str) -> Option<String> {
     None
 }
 
+const MAX_REMOTE_IMAGES_PER_HTML: usize = 8;
+
+fn is_disallowed_remote_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                // Carrier-grade NAT 100.64.0.0/10
+                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64)
+        }
+        std::net::IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || v6.is_unique_local()
+                || v6.is_unicast_link_local()
+                || v6.to_ipv4_mapped().is_some_and(|v4| is_disallowed_remote_ip(std::net::IpAddr::V4(v4)))
+        }
+    }
+}
+
+fn is_safe_remote_image_url(url: &reqwest::Url) -> bool {
+    if !matches!(url.scheme(), "http" | "https") {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let lower = host.to_ascii_lowercase();
+    if lower == "localhost" || lower.ends_with(".localhost") || lower.ends_with(".local") {
+        return false;
+    }
+    if let Ok(ip) = host.trim_matches(&['[', ']'][..]).parse::<std::net::IpAddr>() {
+        return !is_disallowed_remote_ip(ip);
+    }
+    let port = url.port_or_known_default().unwrap_or(443);
+    let Ok(addrs) = std::net::ToSocketAddrs::to_socket_addrs(&(host, port)) else {
+        return false;
+    };
+    let mut resolved_any = false;
+    for addr in addrs {
+        resolved_any = true;
+        if is_disallowed_remote_ip(addr.ip()) {
+            return false;
+        }
+    }
+    resolved_any
+}
+
 fn fetch_remote_image(url: &str) -> Option<(Vec<u8>, &'static str)> {
     static REMOTE_IMG_CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+
+    let parsed = reqwest::Url::parse(url).ok()?;
+    if !is_safe_remote_image_url(&parsed) {
+        return None;
+    }
 
     let client = REMOTE_IMG_CLIENT.get_or_init(|| {
         reqwest::blocking::Client::builder()
             .timeout(Duration::from_secs(REMOTE_IMAGE_TIMEOUT_SECS))
-            .redirect(reqwest::redirect::Policy::limited(8))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= 8 {
+                    attempt.stop()
+                } else if !is_safe_remote_image_url(attempt.url()) {
+                    attempt.error("blocked unsafe redirect target")
+                } else {
+                    attempt.follow()
+                }
+            }))
             .build()
             .unwrap_or_else(|_| reqwest::blocking::Client::new())
     });
 
-    let resp = client.get(url).header("Accept", "image/*").send().ok()?;
+    let resp = client.get(parsed).header("Accept", "image/*").send().ok()?;
 
     if !resp.status().is_success() {
         return None;
@@ -1552,18 +1619,16 @@ pub fn truncate_html_for_preview(html: &str) -> Option<String> {
     } else {
         &renderable_html
     });
+    // Named binary formats (e.g. Office Biff12/RTF) are up to 7 MB double-base64
+    // payloads never rendered by the UI; omit them from preview IPC payloads.
     let reattach_preview_metadata = |html: String| {
-        let with_image = if let Some(payload) = image_fallback.as_deref() {
+        if let Some(payload) = image_fallback.as_deref() {
             attach_rich_image_fallback(&html, payload)
         } else {
             html
-        };
-        if named_formats.is_empty() {
-            with_image
-        } else {
-            attach_rich_named_formats(&with_image, &named_formats)
         }
     };
+    let _ = named_formats;
 
     if cleaned_repaired.chars().count() <= HTML_PREVIEW_MAX_CHARS {
         return Some(reattach_preview_metadata(cleaned_repaired));
@@ -2817,11 +2882,13 @@ pub fn app_cleanup_policy_matches(
     false
 }
 
+fn html_img_src_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r#"(<img\s+[^>]*src=["'])([^"']+)(["'][^>]*>)"#).unwrap())
+}
+
 pub fn embed_local_images(html: &str) -> String {
-    let re = match Regex::new(r#"(<img\s+[^>]*src=["'])([^"']+)(["'][^>]*>)"#) {
-        Ok(r) => r,
-        Err(_) => return html.to_string(),
-    };
+    let re = html_img_src_regex();
 
     re.replace_all(html, |caps: &regex::Captures| {
         let prefix = &caps[1];
@@ -2883,14 +2950,8 @@ pub fn embed_local_images(html: &str) -> String {
             }
         }
 
-        if let Some(remote_url) = normalize_remote_img_url(src) {
-            if let Some((bytes, ext)) = fetch_remote_image(&remote_url) {
-                let b64 = general_purpose::STANDARD.encode(&bytes);
-                let mime = image_mime_by_ext(ext);
-                let data_url = format!("data:{};base64,{}", mime, b64);
-                return format!("{}{}{}", prefix, data_url, suffix);
-            }
-        }
+        // Never block paste on synchronous remote HTTP downloads; remote URLs
+        // remain intact for the target application or were already localized.
         format!("{}{}{}", prefix, src, suffix)
     })
     .to_string()
@@ -2902,10 +2963,8 @@ pub fn process_local_images_in_html(html: &str, data_dir: &std::path::Path) -> S
         let _ = std::fs::create_dir_all(&attachments_dir);
     }
 
-    let re = match Regex::new(r#"(<img\s+[^>]*src=["'])([^"']+)(["'][^>]*>)"#) {
-        Ok(r) => r,
-        Err(_) => return html.to_string(),
-    };
+    let re = html_img_src_regex();
+    let mut remote_fetched = 0usize;
 
     re.replace_all(html, |caps: &regex::Captures| {
         let prefix = &caps[1];
@@ -2968,12 +3027,15 @@ pub fn process_local_images_in_html(html: &str, data_dir: &std::path::Path) -> S
             }
         }
 
-        if let Some(remote_url) = normalize_remote_img_url(src) {
-            if let Some((bytes, ext)) = fetch_remote_image(&remote_url) {
-                if let Some(file_src) =
-                    save_image_bytes_to_attachments(&bytes, ext, &attachments_dir)
-                {
-                    return format!("{}{}{}", prefix, file_src, suffix);
+        if remote_fetched < MAX_REMOTE_IMAGES_PER_HTML {
+            if let Some(remote_url) = normalize_remote_img_url(src) {
+                remote_fetched += 1;
+                if let Some((bytes, ext)) = fetch_remote_image(&remote_url) {
+                    if let Some(file_src) =
+                        save_image_bytes_to_attachments(&bytes, ext, &attachments_dir)
+                    {
+                        return format!("{}{}{}", prefix, file_src, suffix);
+                    }
                 }
             }
         }

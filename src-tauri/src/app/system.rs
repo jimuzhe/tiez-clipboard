@@ -245,7 +245,7 @@ pub fn start_system_event_window() {
             eprintln!("[system-events] WTSRegisterSessionNotification failed");
         }
         let mut msg = MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }

@@ -8,6 +8,7 @@ import {
 import SettingsAbout from "./SettingsAbout";
 import BetaUpdatesSetting from "./BetaUpdatesSetting";
 import type { ReleaseChannel } from "../../../shared/lib/releaseBuild";
+import { WEBSITE_URL } from "../../../shared/lib/serviceEndpoints";
 
 interface SettingsFooterProps {
     expanded?: boolean;
@@ -35,7 +36,7 @@ const SettingsFooter = ({
     setEmailCopied
 }: SettingsFooterProps) => {
     const copyEmail = () => {
-        navigator.clipboard.writeText('tiez@name666.top');
+        navigator.clipboard.writeText('support@tiezapp.com');
         setEmailCopied(true);
         setTimeout(() => setEmailCopied(false), 2000);
     };
@@ -214,7 +215,7 @@ const SettingsFooter = ({
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px', flexWrap: 'wrap' }}>
                     <button
-                        onClick={() => openUrl('https://tiez.name666.top/')}
+                        onClick={() => openUrl(WEBSITE_URL)}
                         style={{
                             fontSize: 'var(--font-size-xs)',
                             color: 'var(--accent-color)',

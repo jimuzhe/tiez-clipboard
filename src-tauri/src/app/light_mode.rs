@@ -367,6 +367,8 @@ pub fn try_enter_light_mode(app: &AppHandle) {
         NAVIGATION_ENABLED.store(false, Ordering::SeqCst);
         NAVIGATION_MODE_ACTIVE.store(false, Ordering::SeqCst);
         crate::global_state::SEARCH_TOP_HIT_ACTIVE.store(false, Ordering::SeqCst);
+        crate::global_state::MENU_OPEN.store(false, Ordering::SeqCst);
+        crate::global_state::SEARCH_FOCUSED.store(false, Ordering::SeqCst);
 
         // macOS can't destroy (see module docs); blank the page instead.
         #[cfg(target_os = "macos")]

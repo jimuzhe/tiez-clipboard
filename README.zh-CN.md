@@ -79,9 +79,15 @@
 ### 平台支持
 | 平台 | 运行环境要求 | 获取格式 |
 | :--- | :--- | :--- |
-| **macOS** | macOS 10.15+ <br>(Apple Silicon / Intel) | `.dmg` / `.app` |
+| **macOS** | macOS 10.13+ <br>(Apple Silicon / Intel) | `.dmg` / `.app` |
 
 [**下载 TieZ →**](https://tiez.name666.top/zh/)
+
+### macOS 安装
+1. 下载与你的 Mac 芯片对应的 `.dmg`（Apple Silicon 或 Intel）。
+2. 打开 `.dmg`，把 **TieZ** 拖进「应用程序」，再从「应用程序」打开。直接在安装镜像里打开的话，开机启动和自动更新都用不了。
+3. 如果系统提示无法打开 TieZ，到「系统设置 → 隐私与安全性」，在页面下方点「仍要打开」。
+4. 需要自动粘贴时，按提示在「系统设置 → 隐私与安全性 → 辅助功能」中开启 TieZ。
 
 测试版在 [Releases](https://github.com/jimuzhe/tiez-clipboard/releases) 页面。
 

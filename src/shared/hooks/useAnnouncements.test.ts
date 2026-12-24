@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { buildPingUrl } from "./useAnnouncements";
 
-const PING = "https://tiez.name666.top/api/v1/ping";
+const PING = "https://api.tiezapp.com/api/v1/ping";
 
 test("the ping carries the startup ping's id", () => {
   const url = new URL(buildPingUrl(PING, "1.0.0-beta.8", "3fa91c0e"));

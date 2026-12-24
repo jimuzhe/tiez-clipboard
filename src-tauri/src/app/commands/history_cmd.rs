@@ -427,6 +427,9 @@ pub fn get_tag_items(state: State<'_, DbState>, tag: String) -> AppResult<Vec<Cl
                 item.content.chars().take(50000).collect::<String>()
             );
         }
+        if let Some(html) = item.html_content.as_deref() {
+            item.html_content = crate::services::clipboard::truncate_html_for_preview(html);
+        }
     }
 
     Ok(history)

@@ -1,7 +1,7 @@
 /*
  * Windows 11 DWM clips the HWND to the system corner. Fill the client as a
  * rectangle so the square WebView background is not visible in the four
- * corners. macOS keeps each theme's --shell-radius.
+ * corners. macOS has its own radius (platform-macos.css).
  */
 html.platform-windows,
 body.platform-windows {
@@ -12,7 +12,10 @@ body.platform-windows {
 }
 
 html.platform-windows {
-  --font-main: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  /* Latin and digits in Segoe UI, which has a semibold face (and on Windows 11
+     every weight); Chinese falls through to YaHei UI. With YaHei first, every 500 drew as
+     regular and every 600 as full bold, so the weight steps collapsed. */
+  --font-main: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
   /* Match macOS overlay thumb: thin, rounded, no classic Win32 chrome. */
   --scrollbar-size: 8px;
   --scrollbar-size-thin: 5px;

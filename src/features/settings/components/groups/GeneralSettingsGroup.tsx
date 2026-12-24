@@ -125,7 +125,7 @@ const GeneralSettingsGroup = ({
             <div className="group-content">
                 <h4 className="settings-section-title">{t('settings_section_startup')}</h4>
                 <div className="setting-item">
-                    <LabelWithHint label={t('autostart')} hint={t('autostart_hint')} hintKey="autostart" />
+                    <LabelWithHint label={t('autostart')} hintKey="autostart" />
                     <SettingSwitch
                         checked={autoStart}
                         onChange={(e) => {
@@ -261,7 +261,7 @@ const GeneralSettingsGroup = ({
 
                 <h4 className="settings-section-title">{t('settings_section_sound')}</h4>
                 <div className="setting-item">
-                    <LabelWithHint label={t('sound_effects')} hint={t('sound_effects_hint')} hintKey="sound_effects" />
+                    <LabelWithHint label={t('sound_effects')} hintKey="sound_effects" />
                     <SettingSwitch
                         checked={soundEnabled}
                         onChange={(e) => {
@@ -273,7 +273,7 @@ const GeneralSettingsGroup = ({
                     />
                 </div>
                 <div className={`setting-item is-child${soundEnabled ? '' : ' is-disabled'}`}>
-                    <LabelWithHint label={t('paste_sound')} hint={t('paste_sound_hint')} hintKey="paste_sound" />
+                    <LabelWithHint label={t('paste_sound')} hintKey="paste_sound" />
                     <SettingSwitch
                         checked={pasteSoundEnabled}
                         disabled={!soundEnabled}
@@ -323,7 +323,6 @@ const GeneralSettingsGroup = ({
                 <div className="setting-item">
                     <LabelWithHint
                         label={t('scroll_top_button')}
-                        hint={t('scroll_top_button_hint')}
                         hintKey="scroll_top_button"
                     />
                     <SettingSwitch
@@ -338,7 +337,6 @@ const GeneralSettingsGroup = ({
                 <div className="setting-item">
                     <LabelWithHint
                         label={t('emoji_panel_enabled')}
-                        hint={t('emoji_panel_enabled_hint')}
                         hintKey="emoji_panel_enabled"
                     />
                     <SettingSwitch
@@ -353,7 +351,6 @@ const GeneralSettingsGroup = ({
                 <div className="setting-item">
                     <LabelWithHint
                         label={t('tag_manager_enabled')}
-                        hint={t('tag_manager_enabled_hint')}
                         hintKey="tag_manager_enabled"
                     />
                     <SettingSwitch
@@ -400,7 +397,6 @@ const GeneralSettingsGroup = ({
                 <div className={`setting-item is-child${lightModeEnabled ? '' : ' is-disabled'}`}>
                     <LabelWithHint
                         label={t('light_mode_idle_minutes')}
-                        hint={t('light_mode_idle_minutes_hint')}
                         hintKey="light_mode_idle_minutes"
                     />
                     <select

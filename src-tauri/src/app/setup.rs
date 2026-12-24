@@ -101,16 +101,25 @@ pub fn init(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         e
     })?;
 
+    let conn_arc = std::sync::Arc::new(std::sync::Mutex::new(conn));
+
+    // Defer legacy ciphertext migration off the main RunLoop so macOS Keychain
+    // prompts cannot deadlock `setup::init`, and skip it once completed.
     #[cfg(not(feature = "portable"))]
     {
-        match crate::infrastructure::encryption::migrate_legacy_ciphertexts(&conn) {
-            Ok(n) if n > 0 => info!(">>> [STARTUP] Migrated {} legacy cipher fields", n),
-            Ok(_) => {}
-            Err(e) => eprintln!(">>> [STARTUP] Legacy encryption migration warning: {}", e),
-        }
+        let conn_for_migration = conn_arc.clone();
+        std::thread::spawn(move || {
+            let guard = conn_for_migration
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            match crate::infrastructure::encryption::migrate_legacy_ciphertexts_once(&guard) {
+                Ok(n) if n > 0 => info!(">>> [STARTUP] Migrated {} legacy cipher fields", n),
+                Ok(_) => {}
+                Err(e) => eprintln!(">>> [STARTUP] Legacy encryption migration warning: {}", e),
+            }
+        });
     }
 
-    let conn_arc = std::sync::Arc::new(std::sync::Mutex::new(conn));
     let settings_repo = SqliteSettingsRepository::new(conn_arc.clone());
 
     // 4. Initial Settings & Reset Safety
@@ -1020,7 +1029,11 @@ fn setup_main_window(app: &App, s: &StartupSettings) {
     let is_autostart =
         args.contains(&"--autostart".to_string()) || args.contains(&"--minimized".to_string());
 
-    let should_show_main = !is_autostart && !s.silent_start;
+    // Run from the DMG, the window shows even with 「后台启动」 on: it asks the
+    // user to install TieZ to Applications first.
+    let should_show_main = !is_autostart
+        && (!s.silent_start
+            || crate::infrastructure::install_location::running_from_temporary_location());
 
     if should_show_main {
         if let Some(window) = app.get_webview_window("main") {
@@ -1124,12 +1137,8 @@ fn enable_autostart_on_first_run(app_handle: &AppHandle, db_state: &DbState) {
     }
     // Run from the mounted DMG or a quarantine copy (App Translocation): the
     // path is temporary, so wait for a start from the installed location.
-    #[cfg(target_os = "macos")]
-    if let Ok(exe) = std::env::current_exe() {
-        let path = exe.to_string_lossy();
-        if path.starts_with("/Volumes/") || path.contains("/AppTranslocation/") {
-            return;
-        }
+    if crate::infrastructure::install_location::running_from_temporary_location() {
+        return;
     }
     use crate::app::commands::system_cmd::{apply_autostart, is_autostart_enabled};
     // apply_autostart ignores the launcher's error on macOS; check the result.
@@ -1166,11 +1175,8 @@ fn migrate_macos_login_item(app_handle: &AppHandle) {
     if cfg!(debug_assertions) || !login_item::available() {
         return;
     }
-    if let Ok(exe) = std::env::current_exe() {
-        let path = exe.to_string_lossy();
-        if path.starts_with("/Volumes/") || path.contains("/AppTranslocation/") {
-            return;
-        }
+    if crate::infrastructure::install_location::running_from_temporary_location() {
+        return;
     }
     let autolaunch = app_handle.autolaunch();
     if !autolaunch.is_enabled().unwrap_or(false) {
@@ -2014,16 +2020,26 @@ fn init_analytics(app: &App, repo: &impl SettingsRepository) {
     if repo.get("app.last_ping_date").unwrap_or(None).as_deref() != Some(&today) {
         let _ = repo.set("app.last_ping_date", &today);
         let version = app.package_info().version.to_string();
-        
-        let ping_url_base = crate::build_config::announcement_ping_url();
-        
+
         std::thread::spawn(move || {
-            let _ = reqwest::blocking::get(format!(
-                "{}?v={}&id={}",
-                ping_url_base, version, ping_id
-            ));
+            send_startup_ping(&crate::build_config::announcement_ping_urls(), &version, &ping_id);
         });
     }
+}
+
+/// Stops at the first address that answers. The ping id is the same on each,
+/// so a retry never counts a device twice. Returns whether one answered.
+fn send_startup_ping(urls: &[String], version: &str, ping_id: &str) -> bool {
+    urls.iter().enumerate().any(|(index, url)| {
+        // Nothing waits for this; the last address keeps reqwest's own limit.
+        let seconds = if index + 1 < urls.len() { 10 } else { 30 };
+        reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(seconds))
+            .build()
+            .and_then(|client| client.get(format!("{url}?v={version}&id={ping_id}")).send())
+            .and_then(|response| response.error_for_status())
+            .is_ok()
+    })
 }
 
 fn apply_initial_theme(app: &App) {
@@ -2084,7 +2100,7 @@ fn init_win32_hooks(app: &App) {
             HOOK_MOUSE_HANDLE.store(h_mouse_hook.0 as _, Ordering::SeqCst);
 
             let mut msg = MSG::default();
-            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
@@ -2378,5 +2394,65 @@ mod silent_start_tests {
         repo.set("app.silent_start", "true").unwrap();
         migrate_silent_start_once(&repo);
         assert_eq!(repo.get("app.silent_start").unwrap().as_deref(), Some("true"));
+    }
+}
+
+#[cfg(test)]
+mod startup_ping_tests {
+    use super::send_startup_ping;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    /// Answers one request with `status` and returns its first line.
+    fn server(status: &'static str) -> (String, std::thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/ping", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buffer = [0u8; 2048];
+            let read = stream.read(&mut buffer).unwrap();
+            write!(stream, "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            String::from_utf8_lossy(&buffer[..read]).lines().next().unwrap_or("").to_string()
+        });
+        (url, handle)
+    }
+
+    /// An address nothing listens on.
+    fn unreachable() -> String {
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        format!("http://127.0.0.1:{port}/ping")
+    }
+
+    fn setup() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+
+    #[test]
+    fn an_unreachable_address_falls_back_with_the_same_id() {
+        setup();
+        let (url, request) = server("200 OK");
+        assert!(send_startup_ping(&[unreachable(), url], "1.0.0", "3fa91c0e"));
+        assert_eq!(request.join().unwrap(), "GET /ping?v=1.0.0&id=3fa91c0e HTTP/1.1");
+    }
+
+    #[test]
+    fn a_server_error_falls_back_too() {
+        setup();
+        let (broken, _first) = server("502 Bad Gateway");
+        let (url, request) = server("200 OK");
+        assert!(send_startup_ping(&[broken, url], "1.0.0", "3fa91c0e"));
+        assert!(request.join().unwrap().contains("id=3fa91c0e"));
+    }
+
+    #[test]
+    fn the_second_address_is_left_alone_after_an_answer() {
+        setup();
+        let (url, request) = server("200 OK");
+        let second = TcpListener::bind("127.0.0.1:0").unwrap();
+        second.set_nonblocking(true).unwrap();
+        let second_url = format!("http://{}/ping", second.local_addr().unwrap());
+        assert!(send_startup_ping(&[url, second_url], "1.0.0", "3fa91c0e"));
+        request.join().unwrap();
+        assert!(second.accept().is_err());
     }
 }

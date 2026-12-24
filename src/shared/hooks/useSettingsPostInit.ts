@@ -80,6 +80,7 @@ interface UseSettingsPostInitOptions {
   setHideUnselectedItemActions: (val: boolean) => void;
   setCompactShowTime: (val: boolean) => void;
   setSplitViewEnabled: (val: boolean) => void;
+  setDetailEnhancedPreview: (val: boolean) => void;
 
   setDeleteAfterPaste: (val: boolean) => void;
   setMoveToTopAfterPaste: (val: boolean) => void;
@@ -174,6 +175,7 @@ export const useSettingsPostInit = ({
   setHideUnselectedItemActions,
   setCompactShowTime,
   setSplitViewEnabled,
+  setDetailEnhancedPreview,
 
   setDeleteAfterPaste,
   setMoveToTopAfterPaste,
@@ -251,7 +253,7 @@ export const useSettingsPostInit = ({
     }
 
     // Theme application is centralized in the theme effect below
-    if (settings["app.custom_background"]) setCustomBackground(settings["app.custom_background"]);
+    setCustomBackground(settings["app.custom_background"] || "");
     if (settings["app.custom_background_opacity"]) {
       setCustomBackgroundOpacity(parseInt(settings["app.custom_background_opacity"]));
     }
@@ -360,6 +362,8 @@ export const useSettingsPostInit = ({
     setCompactShowTime(settings["app.compact_show_time"] === "true");
     // On by default: only an explicit "false" turns the wide two-column layout off.
     setSplitViewEnabled(settings["app.split_view"] !== "false");
+    // Off unless turned on: the right pane shows the entry as plain text by default.
+    setDetailEnhancedPreview(settings["app.detail_enhanced_preview"] === "true");
 
 
     // These have false as default, so check for 'true'
@@ -377,7 +381,7 @@ export const useSettingsPostInit = ({
     setSearchBoxPinned(searchPinned);
     setShowSearchBox(searchPinned);
     setScrollTopButtonEnabled(settings["app.show_scroll_top_button"] !== "false");
-    if (settings["app.arrow_key_selection"] === "false") setArrowKeySelection(false);
+    setArrowKeySelection(settings["app.arrow_key_selection"] !== "false");
     setLightModeEnabled(settings["app.light_mode_enabled"] === "true");
     {
       const mins = Number.parseInt(String(settings["app.light_mode_idle_minutes"] || "15"), 10);
@@ -439,7 +443,7 @@ export const useSettingsPostInit = ({
     if (settings["app.plain_paste_hotkey"] !== undefined) setPlainPasteHotkey(settings["app.plain_paste_hotkey"]);
     if (settings["app.search_hotkey"] !== undefined) setSearchHotkey(settings["app.search_hotkey"]);
     setQuickPasteModifier(normalizeQuickPasteModifier(settings["app.quick_paste_modifier"]));
-    if (settings["app.sequential_mode"] === "true") setSequentialModeState(true);
+    setSequentialModeState(settings["app.sequential_mode"] === "true");
     const soundOn = settings["app.sound_enabled"] === "true";
     setSoundEnabled(soundOn);
     invoke("set_sound_enabled", { enabled: soundOn }).catch(console.error);
@@ -490,10 +494,13 @@ export const useSettingsPostInit = ({
       }).catch(console.error);
     }
     if (settings["ai_profiles"]) {
-      invoke("save_setting", {
-        key: "ai_profiles",
-        value: JSON.stringify(finalProfiles)
-      }).catch(console.error);
+      const serialized = JSON.stringify(finalProfiles);
+      if (serialized !== settings["ai_profiles"]) {
+        invoke("save_setting", {
+          key: "ai_profiles",
+          value: serialized
+        }).catch(console.error);
+      }
     }
     setAiProfiles(finalProfiles);
 
@@ -563,6 +570,7 @@ export const useSettingsPostInit = ({
     setHideUnselectedItemActions,
     setCompactShowTime,
     setSplitViewEnabled,
+  setDetailEnhancedPreview,
 
     setDeleteAfterPaste,
     setMoveToTopAfterPaste,

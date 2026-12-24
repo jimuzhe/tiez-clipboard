@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import ToastContainer from "./shared/components/ToastContainer";
 import MacAccessibilityPrompt from "./shared/components/MacAccessibilityPrompt";
+import MacInstallLocationPrompt from "./shared/components/MacInstallLocationPrompt";
 import ConfirmDialog from "./shared/components/ConfirmDialog";
 
 import { translations } from "./locales";
@@ -39,6 +40,8 @@ import { matchesHotkey } from "./shared/hooks/useHotkeyMatching";
 import { usePinnedSort } from "./shared/hooks/usePinnedSort";
 import { useFilteredHistory } from "./shared/hooks/useFilteredHistory";
 import { useKeyboardNavigation } from "./shared/hooks/useKeyboardNavigation";
+import { useSavedTagNames } from "./shared/hooks/useSavedTagNames";
+import { useWheelReport } from "./shared/hooks/useWheelReport";
 import { cycleTypeFilter } from "./shared/lib/typeFilters";
 import { hasSensitiveTag } from "./shared/lib/sensitiveTags";
 import { useListSelectionReset } from "./shared/hooks/useListSelectionReset";
@@ -271,6 +274,8 @@ const App = () => {
     setCompactShowTime,
     splitViewEnabled,
     setSplitViewEnabled,
+    detailEnhancedPreview,
+    setDetailEnhancedPreview,
     clipboardItemFontSize,
     setClipboardItemFontSize,
     clipboardTagFontSize,
@@ -442,6 +447,10 @@ const App = () => {
     setIsLoadingMore
   });
 
+  // The install-location prompt comes first; the Accessibility one waits.
+  const [installPromptSettled, setInstallPromptSettled] = useState(false);
+  const settleInstallPrompt = useCallback(() => setInstallPromptSettled(true), []);
+
   const t = useCallback((key: string) => {
     const k = key as keyof typeof translations['zh'];
     return translations[language][k] || translations['en'][k] || key;
@@ -550,6 +559,17 @@ const App = () => {
     virtualListRef.current?.scrollToItem(0);
   }, []);
 
+  // Each opening starts at the newest entries (#295). Done on hiding, so the
+  // old position never flashes; "clipboard-shown" also comes when a visible
+  // window only regains focus, where the list must stay put.
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const unlisten = listen("clipboard-hidden", () => handleScrollTop());
+    return () => {
+      unlisten.then((off) => off()).catch(() => {});
+    };
+  }, [handleScrollTop]);
+
   const toggleGroup = (group: string) => {
     setCollapsedGroups(prev => ({
       ...prev,
@@ -563,18 +583,22 @@ const App = () => {
   );
 
   // Compute all tags when tag manager / tag filter is open, or while editing an item's tags (quick-pick list)
+  const tagListInUse = effectiveShowTagManager || showTagFilter || editingTagsId !== null;
+  const savedTagNames = useSavedTagNames(tagListInUse);
   const allTags = useMemo(() => {
-    if (!effectiveShowTagManager && !showTagFilter && editingTagsId === null) return [];
+    if (!tagListInUse) return [];
 
     const set = new Set<string>();
     for (const tag of BUILTIN_SENSITIVE_TAG_NAMES) {
       set.add(tag);
     }
+    savedTagNames.forEach((tag) => set.add(tag));
+    // Entries not saved to disk have tags the backend doesn't list.
     history.forEach((item) => {
       (item.tags || []).forEach((tag) => set.add(tag));
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [history, effectiveShowTagManager, showTagFilter, editingTagsId]);
+  }, [history, savedTagNames, tagListInUse]);
 
   useEffect(() => {
     const handleKeydown = (event: KeyboardEvent) => {
@@ -673,6 +697,7 @@ const App = () => {
     setHideUnselectedItemActions,
     setCompactShowTime,
     setSplitViewEnabled,
+    setDetailEnhancedPreview,
 
     setDeleteAfterPaste,
     setMoveToTopAfterPaste,
@@ -900,6 +925,7 @@ const App = () => {
   }, [setTypeFilter]);
 
   useRevealReset(setRevealedIds);
+  useWheelReport();
 
   useCustomBackground({ customBackground, customBackgroundOpacity, theme });
 
@@ -1459,6 +1485,7 @@ const App = () => {
               isAIProcessing={!!detailItem && (aiDetails[detailItem.id]?.processing ?? processingAiId === detailItem.id)}
               aiDetail={detailItem ? aiDetails[detailItem.id] : undefined}
               showSourceAppIcon={showSourceAppIcon}
+              enhancedPreview={detailEnhancedPreview}
               tagInput={tagInput}
               tagSuggestions={allTags}
               onTagInput={setTagInput}
@@ -1470,7 +1497,8 @@ const App = () => {
       </main>
 
       <ToastContainer toasts={toasts} />
-      <MacAccessibilityPrompt ready={settingsLoaded} theme={theme} t={t} pushToast={pushToast} />
+      <MacInstallLocationPrompt ready={settingsLoaded} theme={theme} t={t} onSettled={settleInstallPrompt} />
+      <MacAccessibilityPrompt ready={settingsLoaded && installPromptSettled} theme={theme} t={t} pushToast={pushToast} />
 
       <ConfirmDialog
         open={confirmDialog.show}

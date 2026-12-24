@@ -229,14 +229,17 @@ export const useAutoUpdate = () => {
       checkUpdate();
     }, 5000);
 
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     listen<ManualUpdateRequest>(CHECK_REQUEST_EVENT, (event) => {
       checkUpdate(event.payload?.requestId);
     }).then((fn) => {
-      unlisten = fn;
-    });
+      if (disposed) fn();
+      else unlisten = fn;
+    }).catch(() => {});
 
     return () => {
+      disposed = true;
       clearTimeout(timer);
       unlisten?.();
     };
@@ -244,13 +247,18 @@ export const useAutoUpdate = () => {
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
+    let disposed = false;
     let unlisten: (() => void) | undefined;
     listen(OPEN_BETA_UPDATE_EVENT, () => {
       void openBetaUpdate();
     }).then((fn) => {
-      unlisten = fn;
-    });
-    return () => unlisten?.();
+      if (disposed) fn();
+      else unlisten = fn;
+    }).catch(() => {});
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
   }, [openBetaUpdate]);
 
   return {

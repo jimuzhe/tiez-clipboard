@@ -1,15 +1,19 @@
 use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::System::Threading::AttachThreadInput;
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentProcessId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VIRTUAL_KEY,
     VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, IsIconic,
-    IsWindowVisible, MessageBoxW, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_NOTOPMOST,
+    BringWindowToTop, GetForegroundWindow, GetTopWindow, GetWindow, GetWindowLongPtrW,
+    GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, MessageBoxW, SetForegroundWindow, SetWindowPos, ShowWindow, HWND_NOTOPMOST,
     HWND_TOPMOST, MB_ICONERROR, MB_OK, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-    SW_RESTORE, SW_SHOWNA,
+    GWL_EXSTYLE, GW_HWNDNEXT, SW_RESTORE, SW_SHOWNA, WS_EX_TOPMOST,
 };
+
+fn overlaps(a: &RECT, b: &RECT) -> bool {
+    a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+}
 
 /// 安全封装的窗口辅助工具
 pub struct WindowExt;
@@ -124,6 +128,61 @@ impl WindowExt {
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW | SWP_NOACTIVATE,
             );
+        }
+    }
+
+    /// A top-most window of the app in front that lies over `hwnd`, such as
+    /// Excel's filter panel. A normal window can't come above it (#257).
+    pub fn is_under_front_app_popup(hwnd: HWND) -> bool {
+        let Some(own) = Self::get_window_rect(hwnd) else {
+            return false;
+        };
+        unsafe {
+            let mut front_pid = 0u32;
+            GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut front_pid));
+            if front_pid == 0 || front_pid == GetCurrentProcessId() {
+                return false;
+            }
+            // Top-most windows come first in the z-order; stop at the first
+            // normal one. The count guards against a list that changes meanwhile.
+            let mut next = GetTopWindow(None);
+            for _ in 0..500 {
+                let Ok(window) = next else { return false };
+                if GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize == 0 {
+                    return false;
+                }
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(window, Some(&mut pid));
+                if pid == front_pid
+                    && IsWindowVisible(window).as_bool()
+                    && Self::get_window_rect(window).is_some_and(|rect| overlaps(&own, &rect))
+                {
+                    return true;
+                }
+                next = GetWindow(window, GW_HWNDNEXT);
+            }
+            false
+        }
+    }
+
+    /// End a temporary top-most state behind `front`, the window the user just
+    /// switched to: HWND_NOTOPMOST alone would leave `hwnd` above it.
+    pub fn drop_topmost_behind(hwnd: HWND, front: HWND) {
+        Self::set_topmost_no_activate(hwnd, false);
+        unsafe {
+            let front_is_topmost =
+                GetWindowLongPtrW(front, GWL_EXSTYLE) & WS_EX_TOPMOST.0 as isize != 0;
+            if !front_is_topmost {
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(front),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
         }
     }
 

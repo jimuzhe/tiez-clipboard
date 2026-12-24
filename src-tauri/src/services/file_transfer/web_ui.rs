@@ -616,6 +616,15 @@ fn file_transfer_theme_css(theme: &str, color_mode: &str) -> String {
 const LAN_CRYPTO: &str = include_str!("assets/lan-crypto.js");
 
 pub fn render_index(theme: &str, color_mode: &str, logo_base64: &str) -> String {
+    let safe_theme: String = theme
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-' || *ch == '_')
+        .collect();
+    let theme = if safe_theme.is_empty() {
+        "retro"
+    } else {
+        safe_theme.as_str()
+    };
     let theme_css = file_transfer_theme_css(theme, color_mode);
     let mode_class = match color_mode {
         "dark" => "dark-mode",

@@ -59,6 +59,16 @@ pub fn get_system_default_app(ext: &str) -> String {
     })
 }
 
+/// The app macOS opens web links with (the default browser), as a path.
+pub fn default_browser_path() -> Option<String> {
+    autoreleasepool(|_| {
+        sample_url(WEB_LINK)
+            .and_then(|url| NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&url))
+            .and_then(|app| url_path(&app))
+            .map(|app| app.to_string_lossy().into_owned())
+    })
+}
+
 /// The apps macOS offers for `ext` files (or, for WEB_LINK, links), the
 /// default one first, as in Finder's Open With.
 pub fn get_associated_apps(ext: &str) -> Vec<Value> {
@@ -275,35 +285,6 @@ fn normalize_file_icon_cache_key(path: &str) -> String {
         .unwrap_or_else(|| trimmed.to_string())
 }
 
-#[cfg(target_os = "macos")]
-fn image_to_data_url(image: &NSImage) -> Result<Option<String>, String> {
-    autoreleasepool(|_| {
-        let Some(tiff_data) = image.TIFFRepresentation() else {
-            return Ok(None);
-        };
-        let Some(bitmap) = NSBitmapImageRep::imageRepWithData(&tiff_data) else {
-            return Ok(None);
-        };
-
-        let properties = NSDictionary::<NSBitmapImageRepPropertyKey, AnyObject>::from_slices(
-            &[] as &[&NSBitmapImageRepPropertyKey],
-            &[] as &[&AnyObject],
-        );
-
-        let png_data = unsafe {
-            bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &properties)
-        };
-        let Some(png_data) = png_data else {
-            return Ok(None);
-        };
-
-        Ok(Some(format!(
-            "data:image/png;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(png_data.to_vec())
-        )))
-    })
-}
-
 /// App icons show at 14–20 pt (source app, Open With list); 64 px covers
 /// that on Retina screens. Encoding the whole icon (every size up to
 /// 1024 px) took 0.1–0.5 s on the main thread and ~1 MB per app.
@@ -328,6 +309,19 @@ fn image_to_small_data_url(image: &NSImage, px: f64) -> Option<String> {
             "data:image/png;base64,{}",
             base64::engine::general_purpose::STANDARD.encode(png_data.to_vec())
         ))
+    })
+}
+
+/// An app's icon at `px` pixels (the list uses APP_ICON_PX).
+#[cfg(target_os = "macos")]
+pub fn get_app_icon_sized(path: &str, px: f64) -> Option<String> {
+    let normalized = normalize_icon_cache_key(path);
+    if normalized.is_empty() || !Path::new(&normalized).exists() {
+        return None;
+    }
+    autoreleasepool(|_| {
+        let image = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(&normalized));
+        image_to_small_data_url(&image, px)
     })
 }
 
@@ -359,7 +353,7 @@ fn get_workspace_icon_for_file(path: &str) -> Result<Option<String>, String> {
         let workspace = NSWorkspace::sharedWorkspace();
         let ns_path = NSString::from_str(&normalized);
         let image = workspace.iconForFile(&ns_path);
-        image_to_data_url(&image)
+        Ok(image_to_small_data_url(&image, APP_ICON_PX))
     })
 }
 
@@ -380,8 +374,25 @@ fn get_workspace_icon_for_file_type(path_or_ext: &str) -> Result<Option<String>,
         let workspace = NSWorkspace::sharedWorkspace();
         let ns_type = NSString::from_str(file_type);
         let image = workspace.iconForFileType(&ns_type);
-        image_to_data_url(&image)
+        Ok(image_to_small_data_url(&image, APP_ICON_PX))
     })
+}
+
+const MAX_ICON_CACHE_ENTRIES: usize = 256;
+
+fn insert_bounded_icon_cache(
+    cache: &Mutex<HashMap<String, Option<String>>>,
+    key: String,
+    value: Option<String>,
+) -> Result<(), String> {
+    let mut guard = cache.lock().map_err(|e| e.to_string())?;
+    if guard.len() >= MAX_ICON_CACHE_ENTRIES && !guard.contains_key(&key) {
+        if let Some(evict_key) = guard.keys().next().cloned() {
+            guard.remove(&evict_key);
+        }
+    }
+    guard.insert(key, value);
+    Ok(())
 }
 
 pub fn get_executable_icon(executable_path: String) -> Result<Option<String>, String> {
@@ -401,10 +412,7 @@ pub fn get_executable_icon(executable_path: String) -> Result<Option<String>, St
     }
 
     let icon = get_app_icon(&executable_path);
-    cache
-        .lock()
-        .map_err(|e| e.to_string())?
-        .insert(cache_key, icon.clone());
+    insert_bounded_icon_cache(cache, cache_key, icon.clone())?;
     Ok(icon)
 }
 
@@ -430,10 +438,7 @@ pub fn get_file_icon(file_path: String) -> Result<Option<String>, String> {
         get_workspace_icon_for_file_type(&file_path)?
     };
 
-    cache
-        .lock()
-        .map_err(|e| e.to_string())?
-        .insert(cache_key, icon.clone());
+    insert_bounded_icon_cache(cache, cache_key, icon.clone())?;
     Ok(icon)
 }
 
@@ -504,6 +509,14 @@ mod tests {
 
     fn paths(apps: &[Value]) -> Vec<String> {
         apps.iter().filter_map(|app| app["path"].as_str().map(str::to_string)).collect()
+    }
+
+    #[test]
+    fn default_browser_is_the_first_app_offered_for_links() {
+        let browser = default_browser_path().expect("a default browser");
+        assert!(browser.ends_with(".app"), "{browser}");
+        assert_eq!(paths(&get_associated_apps(WEB_LINK)).first(), Some(&browser));
+        assert!(get_executable_icon(browser).unwrap().is_some());
     }
 
     #[test]

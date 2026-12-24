@@ -438,7 +438,7 @@ fn paste_permission_missing() -> bool {
     return false;
 }
 
-fn require_paste_permission(app: &tauri::AppHandle) -> AppResult<()> {
+pub(crate) fn require_paste_permission(app: &tauri::AppHandle) -> AppResult<()> {
     if paste_permission_missing() {
         let _ = app.emit("accessibility-permission-required", ());
         return Err(AppError::Validation("accessibility_permission_required".into()));
@@ -865,6 +865,8 @@ pub async fn prepare_clipboard_payload(
 ) -> AppResult<()> {
     #[cfg(target_os = "windows")]
     let _own_write = crate::infrastructure::windows_api::win_clipboard::begin_own_write();
+    #[cfg(target_os = "macos")]
+    let _own_write = crate::infrastructure::macos_api::clipboard::begin_own_write();
     let (content_hash, current_time) = calculate_content_hash(content);
     crate::LAST_APP_SET_HASH.store(content_hash, Ordering::SeqCst);
     crate::LAST_APP_SET_HASH_ALT.store(0, Ordering::SeqCst);
@@ -1202,7 +1204,7 @@ fn copy_image_bytes_to_clipboard_macos(
 
     let echo_bytes: &[u8] = if is_gif { bytes } else { static_png.as_deref().unwrap_or(bytes) };
     let mut hasher = DefaultHasher::new();
-    echo_bytes.to_vec().hash(&mut hasher);
+    echo_bytes.hash(&mut hasher);
     Ok((hasher.finish(), 0))
 }
 

@@ -15,7 +15,7 @@ pub struct PlatformInfo {
     /// visual effect material (window_manager::apply_macos_window_material).
     pub has_liquid_glass: bool,
     /// Corner radius of a standard window on this macOS, in points (0 off
-    /// macOS); the Liquid Glass shell copies it.
+    /// macOS); the main window's shell copies it.
     pub window_corner_radius: f64,
 }
 

@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
+import { serviceUrls } from "./service-endpoints.mjs";
 
 const applyVersion = spawnSync(
   process.execPath,
@@ -73,8 +74,7 @@ const endpointSource = updateEndpoint || config.plugins?.updater?.endpoints?.[0]
 if (endpointSource) {
   config.plugins ??= {};
   config.plugins.updater ??= {};
-  const finalEndpoint = buildDynamicUpdaterEndpoint(endpointSource);
-  config.plugins.updater.endpoints = [finalEndpoint];
+  config.plugins.updater.endpoints = serviceUrls(buildDynamicUpdaterEndpoint(endpointSource));
 }
 
 if (updaterPublicKey) {
@@ -88,7 +88,7 @@ writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
 console.log("[configure-release] Updated Tauri release config");
 console.log(`[configure-release] release channel: ${releaseChannel}`);
 if (endpointSource) {
-  console.log(`[configure-release] updater endpoint: ${config.plugins.updater.endpoints[0]}`);
+  console.log(`[configure-release] updater endpoints: ${config.plugins.updater.endpoints.join(", ")}`);
 }
 if (updaterPublicKey) {
   console.log("[configure-release] updater public key: available");

@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
+use tauri::tray::{MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 use crate::database::DbState;
@@ -19,7 +19,7 @@ use crate::infrastructure::repository::settings_repo::SettingsRepository;
 
 pub const TRAY_ID: &str = "main_tray";
 const ICON_BYTES: &[u8] = include_bytes!("../../icons/tray-icon.png");
-const HELP_URL: &str = "https://tiez.name666.top/";
+const HELP_URL: &str = "https://tiezapp.com/";
 /// Opacity of the icon while recording is paused: a dimmed icon is how the
 /// user notices, days later, why nothing new shows up.
 const PAUSED_ICON_ALPHA: f32 = 0.4;
@@ -222,7 +222,33 @@ pub fn refresh<R: Runtime>(app: &AppHandle<R>) {
         #[cfg(target_os = "macos")]
         let _ = tray.set_icon_as_template(true);
     }
-    let _ = tray.set_tooltip(Some(if paused { l.tooltip_paused } else { l.tooltip }));
+    set_name(&tray, if paused { l.tooltip_paused } else { l.tooltip });
+}
+
+/// The icon's name: a tooltip on Windows. On macOS the tooltip could stay on
+/// screen after the pointer had left the icon, and menu bar icons there don't
+/// need one, so only screen readers get the name.
+#[cfg(not(target_os = "macos"))]
+fn set_name<R: Runtime>(tray: &TrayIcon<R>, name: &str) {
+    let _ = tray.set_tooltip(Some(name));
+}
+
+#[cfg(target_os = "macos")]
+fn set_name<R: Runtime>(tray: &TrayIcon<R>, name: &str) {
+    let name = name.to_string();
+    let _ = tray.with_inner_tray_icon(move |inner| {
+        let Some(item) = inner.ns_status_item() else {
+            return;
+        };
+        let label = objc2_foundation::NSString::from_str(&name);
+        unsafe {
+            use objc2::{msg_send, rc::Retained, runtime::AnyObject};
+            let button: Option<Retained<AnyObject>> = msg_send![&*item, button];
+            if let Some(button) = button {
+                let _: () = msg_send![&*button, setAccessibilityLabel: &*label];
+            }
+        }
+    });
 }
 
 /// Opens the clipboard window, then tells it to show a page. When light mode
@@ -268,7 +294,6 @@ pub fn setup(app: &tauri::App, hide_tray: bool) {
 
     let mut tray_builder = TrayIconBuilder::with_id(TRAY_ID)
         .icon(image)
-        .tooltip("TieZ")
         .show_menu_on_left_click(false)
         .menu(&menu)
         .on_menu_event(|app, event| on_menu_event(app, event.id.as_ref()))

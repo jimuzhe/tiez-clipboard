@@ -245,7 +245,7 @@ fn apply_composition_acrylic(
 ) -> Result<(), String> {
     use std::ffi::c_void;
     use windows::core::{s, w};
-    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 
     #[repr(C)]
     struct AccentPolicy {
@@ -267,7 +267,7 @@ fn apply_composition_acrylic(
 
     let hwnd = window.hwnd().map_err(|error| error.to_string())?;
     unsafe {
-        let user32 = LoadLibraryW(w!("user32.dll")).map_err(|error| error.to_string())?;
+        let user32 = GetModuleHandleW(w!("user32.dll")).map_err(|error| error.to_string())?;
         let proc = GetProcAddress(user32, s!("SetWindowCompositionAttribute"))
             .ok_or_else(|| "SetWindowCompositionAttribute unavailable".to_string())?;
         let set_attribute = std::mem::transmute::<
@@ -310,17 +310,16 @@ pub fn apply_windows_window_material(window: &WebviewWindow, theme: &str, is_dar
         let _ = window_vibrancy::clear_mica(window);
     }
 
-    let glass = matches!(theme, "acrylic" | "mica");
+    // Only 磨砂 is glass. The 系统 theme ("mica") is a solid window with no
+    // system material: it costs nothing to composite and keeps ClearType.
+    let glass = theme == "acrylic";
     // A neutral tint softens the backdrop without obscuring its colours.
     let tint = if is_dark { (28, 28, 30, 96) } else { (246, 246, 248, 80) };
     let applied: Result<(), String> = match theme {
-        "mica" if build >= 22000 => {
-            window_vibrancy::apply_mica(window, Some(is_dark)).map_err(|error| error.to_string())
-        }
         // The clipboard mostly sits unfocused over other apps; see
         // apply_composition_acrylic for why 22H2+ needs its own path.
         "acrylic" if build >= 22523 => apply_composition_acrylic(window, tint),
-        "acrylic" | "mica" if build >= 17763 => {
+        "acrylic" if build >= 17763 => {
             window_vibrancy::apply_acrylic(window, Some(tint)).map_err(|error| error.to_string())
         }
         _ => {
@@ -330,7 +329,7 @@ pub fn apply_windows_window_material(window: &WebviewWindow, theme: &str, is_dar
             // Windows. Sakura's shell and installed themes may be translucent.
             let opaque_shell = matches!(
                 theme,
-                "macos" | "retro" | "sticky-note" | "paper" | "terminal" | "receipt" | "ink"
+                "mica" | "macos" | "retro" | "sticky-note" | "paper" | "terminal" | "receipt" | "ink"
             );
             if glass || opaque_shell {
                 let _ = window.set_background_color(Some(if is_dark {
@@ -848,7 +847,16 @@ fn toggle_window_windows(app: &AppHandle) {
                 if pinned {
                     WindowExt::show_window_no_activate(HWND(hwnd_raw.0));
                 } else {
-                    WindowExt::show_window_no_activate_normal(HWND(hwnd_raw.0));
+                    let hwnd = HWND(hwnd_raw.0);
+                    WindowExt::show_window_no_activate_normal(hwnd);
+                    // Excel's filter panel is top-most and would cover TieZ
+                    // (#257): stay above it until the user switches apps
+                    // (window_tracker) or TieZ is shown again.
+                    let raise = WindowExt::is_under_front_app_popup(hwnd);
+                    crate::global_state::RAISED_OVER_POPUP.store(raise, Ordering::SeqCst);
+                    if raise {
+                        WindowExt::set_topmost_no_activate(hwnd, true);
+                    }
                 }
             } else {
                 let _ = window.show();
@@ -968,6 +976,18 @@ pub fn set_navigation_mode(active: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn set_search_focused(focused: bool) -> Result<(), String> {
+    crate::global_state::SEARCH_FOCUSED.store(focused, Ordering::SeqCst);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_menu_open(open: bool) -> Result<(), String> {
+    crate::global_state::MENU_OPEN.store(open, Ordering::SeqCst);
+    Ok(())
+}
+
+#[tauri::command]
 pub fn set_search_top_hit(active: bool) -> Result<(), String> {
     crate::global_state::SEARCH_TOP_HIT_ACTIVE.store(active, Ordering::SeqCst);
     Ok(())
@@ -1033,7 +1053,15 @@ pub fn activate_app_focus(app_handle: AppHandle) -> Result<(), String> {
 /// sensitive entries again, so the next opening never starts with a secret
 /// on screen.
 pub fn notify_main_window_hidden(app: &AppHandle) {
+    if let Some(compact_preview) = app.get_webview_window("compact-preview") {
+        let _ = compact_preview.hide();
+    }
+    NAVIGATION_ENABLED.store(false, Ordering::SeqCst);
+    NAVIGATION_MODE_ACTIVE.store(false, Ordering::SeqCst);
+    crate::global_state::SEARCH_TOP_HIT_ACTIVE.store(false, Ordering::SeqCst);
+    crate::app::hooks::wheel::reset();
     let _ = app.emit("clipboard-hidden", ());
+    crate::app::light_mode::on_window_hidden();
 }
 
 fn hide_window(app_handle: AppHandle, restore_focus: bool) -> Result<(), String> {

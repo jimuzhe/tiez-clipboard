@@ -3,6 +3,7 @@ import { Check, Copy, ExternalLink, Github, Globe, MessageSquare, RotateCcw } fr
 import { openUrl } from "@tauri-apps/plugin-opener";
 import appLogo from "../../../../src-tauri/icons/128x128@2x.png";
 import type { ReleaseChannel } from "../../../shared/lib/releaseBuild";
+import { WEBSITE_URL } from "../../../shared/lib/serviceEndpoints";
 import BetaUpdatesSetting from "./BetaUpdatesSetting";
 
 interface SettingsAboutProps {
@@ -46,7 +47,7 @@ const SettingsAbout = ({ t, appVersion, releaseChannel, portable, updateButton, 
         <section className="settings-about-resources" aria-labelledby="settings-about-links-title">
             <h3 id="settings-about-links-title">{t("about_links")}</h3>
             <div className="settings-about-links">
-                <button type="button" className="settings-about-link" onClick={() => void openUrl("https://tiez.name666.top/")}>
+                <button type="button" className="settings-about-link" onClick={() => void openUrl(WEBSITE_URL)}>
                     <Globe size={18} aria-hidden="true" />
                     <span className="settings-about-link-text">
                         <strong>{t("official_website")}</strong>
@@ -66,7 +67,7 @@ const SettingsAbout = ({ t, appVersion, releaseChannel, portable, updateButton, 
                     <MessageSquare size={18} aria-hidden="true" />
                     <span className="settings-about-link-text">
                         <strong aria-live="polite">{emailCopied ? t("email_copied") : t("feedback")}</strong>
-                        <span>tiez@name666.top</span>
+                        <span>support@tiezapp.com</span>
                     </span>
                     {emailCopied ? <Check size={14} className="settings-about-link-end" aria-hidden="true" /> : <Copy size={14} className="settings-about-link-end" aria-hidden="true" />}
                 </button>

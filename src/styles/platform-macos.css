@@ -8,3 +8,11 @@ html.platform-macos,
 html.platform-macos body {
   --font-main: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
 }
+
+/* macOS cuts the main window to its own corner (16pt on 26/27, measured into
+   --macos-window-radius), so every theme's shell follows it. With a smaller
+   radius the border ran outside the cut and vanished in the corners. */
+html.platform-macos.window-main,
+html.platform-macos.window-main body {
+  --shell-radius: var(--macos-window-radius, 16px);
+}

@@ -68,18 +68,21 @@ jobs:
           prerelease: false
           args: ${{ matrix.args }}
 
+      - name: check update signature
+        run: node scripts/check-updater-signature.mjs
+
       - name: build portable bundle
-        if: startsWith(github.ref, 'refs/tags/v')
         shell: powershell
         run: npm run build:portable
 
       - name: upload portable bundle
-        if: startsWith(github.ref, 'refs/tags/v')
         shell: powershell
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $version = (Get-Content package.json | ConvertFrom-Json).version
-          $portable = 'artifacts/portable/tiez-portable.zip'
-          $assetName = "TieZ_${version}_x64_portable.zip"
-          gh release upload "v$version" "$portable#$assetName" --repo $env:GITHUB_REPOSITORY --clobber
+          # The website links to this file name. "path#name" in gh only sets a label.
+          $portable = "artifacts/portable/TieZ_${version}_x64_portable.zip"
+          Copy-Item 'artifacts/portable/tiez-portable.zip' $portable -Force
+          gh release upload "v$version" $portable --repo $env:GITHUB_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

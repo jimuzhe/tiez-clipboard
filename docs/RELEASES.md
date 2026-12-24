@@ -83,10 +83,20 @@ npm run release:stable:win
 npm run release:stable:mac
 ```
 
-GitHub Actions 正式发布标签：
+推荐用 GitHub Actions 构建。从 `master` 触发，产物是只有维护者能看到的**草稿**：
+
+```bash
+gh workflow run release.yml --ref master
+gh workflow run release-windows.yml --ref master
+```
+
+Windows 草稿同时包含安装版和便携版（`TieZ_<版本>_x64_portable.zip`，官网按这个文件名下载）。
+检查安装包后再发布草稿，标签在发布时自动创建：
 
 - Windows：`v1.0.0`
 - macOS：`mac-v1.0.0`
+
+直接推送这两个标签也会触发构建。
 
 工作流会阻止标签、平台版本、Cargo、Tauri 配置或更新通道不一致的构建。
 

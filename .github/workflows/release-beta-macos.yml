@@ -106,6 +106,9 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         id: tauri
         env:
+          # Tauri skips the DMG window layout (background, icon positions) when
+          # CI=true; this keeps it, so the DMG shows the drag-to-Applications hint.
+          TAURI_BUNDLER_DMG_IGNORE_CI: "true"
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -120,6 +123,9 @@ jobs:
           releaseBody: Beta build for community testing. Channel=beta; can update to newer beta or stable when published.
           releaseDraft: true
           prerelease: true
+
+      - name: check update signature
+        run: node scripts/check-updater-signature.mjs
 
       - name: Upload beta bundles
         uses: actions/upload-artifact@v4

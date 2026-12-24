@@ -165,6 +165,8 @@ export interface AppState {
   setCompactShowTime: StateSetter<boolean>;
   splitViewEnabled: boolean;
   setSplitViewEnabled: StateSetter<boolean>;
+  detailEnhancedPreview: boolean;
+  setDetailEnhancedPreview: StateSetter<boolean>;
   clipboardItemFontSize: number;
   setClipboardItemFontSize: StateSetter<number>;
   clipboardTagFontSize: number;

@@ -1,7 +1,18 @@
 import { invoke } from "@tauri-apps/api/core";
 
+const MAX_FILE_ICON_CACHE = 256;
 const fileIconCache = new Map<string, string | null>();
 const fileIconRequests = new Map<string, Promise<string | null>>();
+
+const setBoundedFileIcon = (key: string, value: string | null) => {
+  if (fileIconCache.has(key)) {
+    fileIconCache.delete(key);
+  } else if (fileIconCache.size >= MAX_FILE_ICON_CACHE) {
+    const oldest = fileIconCache.keys().next().value;
+    if (oldest !== undefined) fileIconCache.delete(oldest);
+  }
+  fileIconCache.set(key, value);
+};
 
 const normalizeFileIconKey = (filePath?: string | null) => {
   const value = filePath?.trim();
@@ -22,6 +33,7 @@ export const getFileIcon = async (filePath?: string | null): Promise<string | nu
 
   const cached = fileIconCache.get(cacheKey);
   if (cached !== undefined) {
+    setBoundedFileIcon(cacheKey, cached);
     return cached;
   }
 
@@ -33,7 +45,7 @@ export const getFileIcon = async (filePath?: string | null): Promise<string | nu
   const request = invoke<string | null>("get_file_icon", { filePath: rawPath })
     .then((icon) => {
       const normalizedIcon = typeof icon === "string" && icon.trim() ? icon : null;
-      fileIconCache.set(cacheKey, normalizedIcon);
+      setBoundedFileIcon(cacheKey, normalizedIcon);
       return normalizedIcon;
     })
     .catch((error) => {

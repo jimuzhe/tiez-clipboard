@@ -324,6 +324,39 @@ export const useKeyboardNavigation = ({
     invoke("set_search_top_hit", { active: topHitActive }).catch(console.error);
   }, [topHitActive]);
 
+  // Windows' keyboard hook can't see the caret, so it leaves Delete to the
+  // page while the search box has focus; isDeleteKey then tells editing the
+  // text from deleting the entry. The box also gets these events when the
+  // window itself gains or loses focus.
+  const searchFocusedRef = useRef(false);
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const setFocused = (focused: boolean) => {
+      if (searchFocusedRef.current === focused) return;
+      searchFocusedRef.current = focused;
+      invoke("set_search_focused", { focused }).catch(console.error);
+    };
+    const isSearch = (event: FocusEvent) =>
+      event.target !== null && event.target === searchInputRef.current;
+    const onFocusIn = (event: FocusEvent) => setFocused(isSearch(event));
+    const onFocusOut = (event: FocusEvent) => {
+      if (isSearch(event)) setFocused(false);
+    };
+
+    setFocused(
+      document.hasFocus() &&
+        searchInputRef.current !== null &&
+        document.activeElement === searchInputRef.current
+    );
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("focusout", onFocusOut);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("focusout", onFocusOut);
+      setFocused(false);
+    };
+  }, [searchInputRef]);
+
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const appWindow = getCurrentWindow();
@@ -404,10 +437,13 @@ export const useKeyboardNavigation = ({
       if (listIsCovered(false)) return;
 
       if (isKeyboardModeRef.current && (!isEditable || isSearchInput) && isDeleteKey(e, target)) {
-        // Windows' keyboard hook sends this as a navigation action instead.
-        if (usesNativeNavigation()) return;
+        // Windows' keyboard hook sends this as a navigation action instead,
+        // except while the search box has focus.
+        if (usesNativeNavigation() && !searchFocusedRef.current) return;
         e.preventDefault();
         e.stopPropagation();
+        // Still held down from deleting text: stop there, keep the entry.
+        if (isSearchInput && e.repeat) return;
         await deleteSelectedItem();
         return;
       }
@@ -535,6 +571,20 @@ export const useKeyboardNavigation = ({
         }
       }
       if (!windowLooksOpen) return;
+
+      // Windows: Esc while a menu is open over the list. The window may not
+      // have keyboard focus, so hand the key to the menu's own Escape handler.
+      if (event.payload === "close-menu") {
+        if (hasOpenPopup()) {
+          (document.activeElement ?? document.body).dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true })
+          );
+        } else {
+          // It closed in the meantime: Esc hides the window as usual.
+          invoke("hide_window_cmd").catch(console.error);
+        }
+        return;
+      }
 
       // Same rule as the keydown path. Normally the hook is off in these
       // cases (useNavigationSync); this covers events already on their way.

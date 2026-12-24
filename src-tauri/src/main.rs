@@ -94,7 +94,6 @@ fn main() -> AppResult<()> {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -169,8 +168,11 @@ fn main() -> AppResult<()> {
             app::window_manager::disable_webview_browser_accelerators,
             app::window_manager::set_navigation_enabled,
             app::window_manager::set_navigation_mode,
+            app::window_manager::set_menu_open,
+            app::window_manager::set_search_focused,
             app::window_manager::set_search_top_hit,
             app::hooks::set_recording_mode,
+            app::hooks::wheel::wheel_reached_page,
             services::content_handler::open_content,
             services::clipboard_ops::copy_to_clipboard,
             app::commands::drag_cmd::start_native_drag,
@@ -180,6 +182,7 @@ fn main() -> AppResult<()> {
             app::commands::discover_clipboard_import_sources,
             app::commands::get_clipboard_history,
             app::commands::read_text_file_preview,
+            app::commands::get_files_metadata,
             app::commands::import_clipboard_data,
             app::commands::export_secure_transfer,
             app::commands::import_secure_transfer,
@@ -244,8 +247,10 @@ fn main() -> AppResult<()> {
             app::commands::get_ping_id,
             app::commands::scan_installed_apps,
             app::commands::get_system_default_app,
+            app::commands::get_link_opener_icon,
             app::commands::get_associated_apps,
             app::commands::get_executable_icon,
+            app::commands::find_source_app_path,
             app::commands::get_file_icon,
             app::commands::open_folder,
             app::commands::open_data_folder,
@@ -272,6 +277,8 @@ fn main() -> AppResult<()> {
             app::commands::check_macos_permissions,
             app::commands::request_macos_permissions,
             app::commands::get_macos_accessibility_binary_path,
+            app::commands::is_running_from_temporary_location,
+            app::commands::open_applications_folder_and_quit,
             app::commands::open_macos_accessibility_settings,
             app::commands::set_theme,
             app::commands::install_theme_package,

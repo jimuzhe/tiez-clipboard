@@ -32,6 +32,56 @@ pub struct AppInfo {
 static EXECUTABLE_ICON_CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
 static FILE_ICON_CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
 
+/// Every app in the Start menu with its AppID, read from the shell's
+/// "Applications" folder: what PowerShell's Get-StartApps lists. This runs at
+/// every start, and security software flags a program that launches a hidden
+/// PowerShell, so it must not go through one.
+fn list_start_apps() -> windows::core::Result<Vec<AppInfo>> {
+    use windows::Win32::System::Com::{
+        CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx, COINIT_APARTMENTTHREADED,
+    };
+    use windows::Win32::UI::Shell::{
+        BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, SHGetKnownFolderItem,
+        KF_FLAG_DEFAULT, SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
+    };
+
+    unsafe fn display_name(item: &IShellItem, kind: SIGDN) -> Option<String> {
+        let raw = item.GetDisplayName(kind).ok()?;
+        let text = raw.to_string().ok();
+        CoTaskMemFree(Some(raw.0 as *const _));
+        text.filter(|text| !text.trim().is_empty())
+    }
+
+    unsafe fn list() -> windows::core::Result<Vec<AppInfo>> {
+        let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None)?;
+        let items: IEnumShellItems = folder.BindToHandler(None::<&IBindCtx>, &BHID_EnumItems)?;
+        let mut apps = Vec::new();
+        loop {
+            let mut next = [None];
+            let mut fetched = 0u32;
+            // S_FALSE at the end counts as Ok, with nothing fetched.
+            items.Next(&mut next, Some(&mut fetched))?;
+            let [Some(item)] = next else { break };
+            if let (Some(name), Some(path)) = (
+                display_name(&item, SIGDN_NORMALDISPLAY),
+                display_name(&item, SIGDN_PARENTRELATIVEPARSING),
+            ) {
+                apps.push(AppInfo { name, path });
+            }
+        }
+        Ok(apps)
+    }
+
+    unsafe {
+        let com_ready = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let apps = list();
+        if com_ready {
+            CoUninitialize();
+        }
+        apps
+    }
+}
+
 pub async fn scan_installed_apps() -> AppResult<Vec<AppInfo>> {
     let mut apps = Vec::new();
     println!("Starting app scan...");
@@ -104,48 +154,16 @@ pub async fn scan_installed_apps() -> AppResult<Vec<AppInfo>> {
         });
     }
 
-    // 2. Run PowerShell Scan (Best Effort)
-    let ps_script = r#"
-        $ErrorActionPreference = 'SilentlyContinue'
-        [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-        
-        $apps = Get-StartApps | Select-Object Name, AppID
-        
-        $results = New-Object System.Collections.Generic.List[Object]
-        foreach ($app in $apps) {
-            if (![string]::IsNullOrEmpty($app.AppID)) {
-                $obj = @{ name = $app.Name; path = $app.AppID }
-                $results.Add($obj)
-            }
-        }
-        
-        if ($results.Count -eq 0) {
-            Write-Output "[]"
-        } else {
-            $results | ConvertTo-Json -Depth 2 -Compress
-        }
-    "#;
-
-    let output_res = Command::new("powershell")
-        .args([
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            ps_script,
-        ])
-        .creation_flags(0x08000000) // CREATE_NO_WINDOW
-        .output();
-
-    if let Ok(output) = output_res {
-        if output.status.success() {
-            let json_str = String::from_utf8_lossy(&output.stdout);
-            if let Ok(scanned) = serde_json::from_str::<Vec<AppInfo>>(&json_str) {
-                apps.extend(scanned);
-            } else if let Ok(single) = serde_json::from_str::<AppInfo>(&json_str) {
-                apps.push(single);
-            }
-        }
+    // 2. The Start menu's apps. Off the async runtime: COM needs its own
+    // thread, and the shell can take a moment to list them.
+    let start_apps = tokio::task::spawn_blocking(|| std::thread::spawn(list_start_apps).join())
+        .await
+        .ok()
+        .and_then(|joined| joined.ok());
+    match start_apps {
+        Some(Ok(scanned)) => apps.extend(scanned),
+        Some(Err(error)) => eprintln!("Listing the Start menu's apps failed: {error}"),
+        None => eprintln!("Listing the Start menu's apps failed"),
     }
 
     // 3. Deduplicate and Filter
@@ -312,6 +330,69 @@ pub fn get_system_default_app(content_type: String) -> AppResult<String> {
 }
 
 use std::os::windows::ffi::OsStrExt;
+
+/// The program Windows opens http links with (the default browser), as a path.
+pub fn default_browser_path() -> Option<String> {
+    let protocol: Vec<u16> = OsStr::new("http")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut buffer = [0u16; 1024];
+    let mut size = buffer.len() as u32;
+    let res = unsafe {
+        AssocQueryStringW(
+            ASSOCF_VERIFY,
+            ASSOCSTR_EXECUTABLE,
+            PCWSTR(protocol.as_ptr()),
+            PCWSTR::null(),
+            Some(PWSTR(buffer.as_mut_ptr())),
+            &mut size,
+        )
+    };
+    if !res.is_ok() {
+        return None;
+    }
+    let len = buffer.iter().position(|&c| c == 0).unwrap_or(buffer.len());
+    let path = String::from_utf16_lossy(&buffer[..len]);
+    (!path.trim().is_empty()).then_some(path)
+}
+
+/// A program's icon at `px` pixels, from the icon resource itself (the list's
+/// 16px small icon turns blurry when shown larger). Not cached: callers keep
+/// their own copy.
+pub fn get_executable_icon_sized(executable_path: &str, px: u32) -> Option<String> {
+    let trimmed = executable_path.trim();
+    if trimmed.is_empty() || !Path::new(trimmed).is_file() {
+        return None;
+    }
+    let wide: Vec<u16> = OsStr::new(trimmed)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut icon = HICON::default();
+    // nIconSize: large size in the low word, small size in the high word.
+    let res = unsafe {
+        windows::Win32::UI::Shell::SHDefExtractIconW(
+            PCWSTR(wide.as_ptr()),
+            0,
+            0,
+            Some(&mut icon),
+            None,
+            px & 0xFFFF,
+        )
+    };
+    if !res.is_ok() || icon.0.is_null() {
+        return None;
+    }
+    let bytes = unsafe { render_icon_to_png_bytes_with_size(icon, px as i32, px as i32) };
+    let _ = unsafe { DestroyIcon(icon) };
+    bytes.ok().map(|bytes| {
+        format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        )
+    })
+}
 
 pub fn get_executable_icon(executable_path: String) -> AppResult<Option<String>> {
     let cache_key = normalize_icon_cache_key(&executable_path);
@@ -674,5 +755,18 @@ pub async fn launch_uwp_with_file(app_id: &str, file_path: &str) -> AppResult<()
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr);
         Err(format!("WinRT Launch failed: {}", stderr.trim()).into())
+    }
+}
+
+#[cfg(test)]
+mod start_apps_tests {
+    #[test]
+    fn the_start_menus_apps_are_listed_with_their_ids() {
+        let apps = std::thread::spawn(super::list_start_apps)
+            .join()
+            .unwrap()
+            .expect("the shell lists the Start menu's apps");
+        assert!(!apps.is_empty());
+        assert!(apps.iter().all(|app| !app.name.is_empty() && !app.path.is_empty()));
     }
 }

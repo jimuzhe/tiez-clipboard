@@ -243,6 +243,8 @@ interface SettingsPanelProps {
     setCompactShowTime: (val: boolean) => void;
     splitViewEnabled: boolean;
     setSplitViewEnabled: (val: boolean) => void;
+    detailEnhancedPreview: boolean;
+    setDetailEnhancedPreview: (val: boolean) => void;
     checkHotkeyConflict: (newHotkey: string, mode: 'main' | 'sequential' | 'plain' | 'search') => boolean;
 
 
@@ -350,7 +352,7 @@ const SettingsPanel = (props: SettingsPanelProps) => {
         setIsRecordingSearch, updateSearchHotkey,
         setPrivacyProtection,
         setIsRecording, isRecording, hotkey, hotkeyParts, updateHotkey,
-        setTheme, setColorMode, setLanguage, compactMode, setCompactMode, compactShowTime, setCompactShowTime, splitViewEnabled, setSplitViewEnabled, checkHotkeyConflict,
+        setTheme, setColorMode, setLanguage, compactMode, setCompactMode, compactShowTime, setCompactShowTime, splitViewEnabled, setSplitViewEnabled, detailEnhancedPreview, setDetailEnhancedPreview, checkHotkeyConflict,
         clipboardItemFontSize, setClipboardItemFontSize, clipboardTagFontSize, setClipboardTagFontSize,
         emojiPanelEnabled, setEmojiPanelEnabled, tagManagerEnabled, setTagManagerEnabled,
         setMqttEnabled, saveMqtt, setMqttServer, setMqttPort, setMqttUser, setMqttPass, setMqttTopic, setMqttProtocol, setMqttWsPath, setMqttNotificationEnabled,
@@ -701,6 +703,8 @@ const SettingsPanel = (props: SettingsPanelProps) => {
                     setCompactShowTime={setCompactShowTime}
                     splitViewEnabled={splitViewEnabled}
                     setSplitViewEnabled={setSplitViewEnabled}
+                    detailEnhancedPreview={detailEnhancedPreview}
+                    setDetailEnhancedPreview={setDetailEnhancedPreview}
                     clipboardItemFontSize={clipboardItemFontSize}
                     setClipboardItemFontSize={setClipboardItemFontSize}
                     clipboardTagFontSize={clipboardTagFontSize}

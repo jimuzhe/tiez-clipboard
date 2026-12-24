@@ -13,7 +13,7 @@ body.theme-acrylic {
   --bg-input: rgba(255, 255, 255, 0.58);
   --bg-element: rgba(255, 255, 255, 0.14);
   --bg-button: rgba(255, 255, 255, 0.46);
-  --layout-item-background: rgba(255, 255, 255, 0.42);
+  --layout-item-background: var(--bg-panel);
 
   --text-primary: #162234;
   --text-secondary: #546378;
@@ -35,8 +35,10 @@ body.theme-acrylic {
   --shell-border: 1px solid rgba(255, 255, 255, 0.32);
   --shell-shadow: 0 10px 38px rgba(0, 0, 0, 0.16);
   --shell-radius: 10px;
-  /* CSS blurs in-document backdrops; OS vibrancy handles other windows. */
-  --shell-backdrop-filter: blur(24px) saturate(125%);
+  /* The system material blurs the desktop. A CSS blur on the shell could
+     only blur what the page paints behind it, which is nothing (the custom
+     image sits inside the shell and blurs itself), so it is left off. */
+  --shell-backdrop-filter: none;
 
   --toolbar-border: 1px solid rgba(255, 255, 255, 0.24);
 
@@ -64,7 +66,7 @@ body.theme-acrylic {
   --menu-background: rgba(255, 255, 255, 0.94);
   --popover-backdrop-filter: blur(28px) saturate(180%);
 
-  --card-border: 1px solid rgba(255, 255, 255, 0.26);
+  --card-border: 1px solid var(--line-soft);
   --card-radius: 14px;
   --card-shadow: none;
   --card-hover-shadow: none;
@@ -151,7 +153,7 @@ body.theme-acrylic #root > * {
     --bg-input: rgba(255, 255, 255, 0.16);
     --bg-element: rgba(20, 24, 30, 0.14);
     --bg-button: rgba(255, 255, 255, 0.12);
-    --layout-item-background: rgba(255, 255, 255, 0.08);
+    --layout-item-background: var(--bg-panel);
     --input-border: 1px solid rgba(255, 255, 255, 0.24);
     --button-border: 1px solid rgba(255, 255, 255, 0.18);
     --segment-active-background: rgba(255, 255, 255, 0.16);
@@ -173,7 +175,7 @@ body.theme-acrylic #root > * {
     --panel-border: 1px solid rgba(255, 255, 255, 0.1);
     --panel-divider-color: rgba(255, 255, 255, 0.1);
     --menu-border: 1px solid rgba(255, 255, 255, 0.1);
-    --card-border: 1px solid rgba(255, 255, 255, 0.14);
+    --card-border: 1px solid var(--line-soft);
     --card-hover-border-color: rgba(255, 255, 255, 0.22);
     --card-selected-background: rgba(255, 255, 255, 0.08);
     --card-selected-border-color: rgba(255, 255, 255, 0.18);
@@ -198,7 +200,7 @@ body.dark-mode.theme-acrylic {
   --bg-input: rgba(255, 255, 255, 0.16);
   --bg-element: rgba(20, 24, 30, 0.14);
   --bg-button: rgba(255, 255, 255, 0.12);
-  --layout-item-background: rgba(255, 255, 255, 0.08);
+  --layout-item-background: var(--bg-panel);
   --input-border: 1px solid rgba(255, 255, 255, 0.24);
   --button-border: 1px solid rgba(255, 255, 255, 0.18);
   --segment-active-background: rgba(255, 255, 255, 0.16);
@@ -220,7 +222,7 @@ body.dark-mode.theme-acrylic {
   --panel-border: 1px solid rgba(255, 255, 255, 0.1);
   --panel-divider-color: rgba(255, 255, 255, 0.1);
   --menu-border: 1px solid rgba(255, 255, 255, 0.1);
-  --card-border: 1px solid rgba(255, 255, 255, 0.14);
+  --card-border: 1px solid var(--line-soft);
   --card-hover-border-color: rgba(255, 255, 255, 0.22);
   --card-selected-background: rgba(255, 255, 255, 0.08);
   --card-selected-border-color: rgba(255, 255, 255, 0.18);
@@ -242,7 +244,7 @@ html.platform-macos body.theme-acrylic {
   --acrylic-tint-alpha: clamp(0, calc(0.2 * var(--surface-opacity-scale)), 0.4);
   --bg-window: rgba(var(--acrylic-tint-rgb), var(--acrylic-tint-alpha));
   --shell-background: var(--bg-window);
-  --shell-backdrop-filter: blur(24px) saturate(140%);
+  --shell-backdrop-filter: none;
   --native-glass-content-background: rgba(246, 246, 248, 0.85);
 }
 
@@ -264,7 +266,7 @@ html.platform-macos body.theme-acrylic .tag-manager-body.is-split .tag-manager-e
     --acrylic-tint-alpha: clamp(0, calc(0.2 * var(--surface-opacity-scale)), 0.4);
     --bg-window: rgba(var(--acrylic-tint-rgb), var(--acrylic-tint-alpha));
     --shell-background: var(--bg-window);
-    --shell-backdrop-filter: blur(24px) saturate(140%);
+    --shell-backdrop-filter: none;
     --native-glass-content-background: rgba(28, 28, 30, 0.85);
   }
 }
@@ -274,12 +276,13 @@ html.platform-macos body.dark-mode.theme-acrylic {
   --acrylic-tint-alpha: clamp(0, calc(0.2 * var(--surface-opacity-scale)), 0.4);
   --bg-window: rgba(var(--acrylic-tint-rgb), var(--acrylic-tint-alpha));
   --shell-background: var(--bg-window);
-  --shell-backdrop-filter: blur(24px) saturate(140%);
+  --shell-backdrop-filter: none;
   --native-glass-content-background: rgba(28, 28, 30, 0.85);
 }
 
-/* Cards on top of acrylic glass retain distinct frosted tile appearance */
-.theme-acrylic .history-item {
+/* Over a custom image, rows frost the image behind them. Without one there
+   is nothing in the page behind a row to blur. */
+body.has-custom-bg.theme-acrylic .history-item {
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
 }

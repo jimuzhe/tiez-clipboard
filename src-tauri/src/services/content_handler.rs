@@ -12,18 +12,25 @@ use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Instant;
+use std::sync::{Condvar, LazyLock, Mutex};
+use std::time::{Duration, Instant, SystemTime};
 use tauri::{Emitter, Manager, State};
 
+const MAX_WATCHED_PREVIEW_ENTRIES: usize = 32;
+const WATCH_IDLE_TIMEOUT_SECS: u64 = 3600;
+
 struct WatchedEntryInfo {
+    app_handle: tauri::AppHandle,
     path: std::path::PathBuf,
-    cancel: Arc<AtomicBool>,
-    last_activity: Arc<Mutex<Instant>>,
+    content_type: String,
+    keep_path_on_change: bool,
+    last_mtime: Option<SystemTime>,
+    last_activity: Instant,
 }
 
-static WATCHED_PREVIEW_ENTRIES: LazyLock<Mutex<HashMap<i64, WatchedEntryInfo>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static WATCHED_PREVIEW_ENTRIES: LazyLock<(Mutex<HashMap<i64, WatchedEntryInfo>>, Condvar)> =
+    LazyLock::new(|| (Mutex::new(HashMap::new()), Condvar::new()));
+static WATCHER_THREAD_STARTED: AtomicBool = AtomicBool::new(false);
 
 #[tauri::command]
 pub async fn open_content(
@@ -146,6 +153,8 @@ pub async fn open_content(
 }
 
 /// Watch an on-disk file and refresh list previews when it changes.
+/// Uses a single bounded multiplexed watcher thread (parked when empty) instead
+/// of spawning one OS thread per copied file.
 pub fn register_file_preview_watch(
     app_handle: tauri::AppHandle,
     id: i64,
@@ -157,90 +166,121 @@ pub fn register_file_preview_watch(
         return;
     }
 
-    let (cancel_token, last_activity) = {
-        let mut watched = WATCHED_PREVIEW_ENTRIES.lock().unwrap();
+    let initial_mtime = std::fs::metadata(&file_path)
+        .ok()
+        .and_then(|m| m.modified().ok());
+
+    let (lock, cvar) = &*WATCHED_PREVIEW_ENTRIES;
+    {
+        let mut watched = lock.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(existing) = watched.get_mut(&id) {
             if existing.path == file_path {
-                // Stable reuse of the same entry file: refresh activity timer and continue existing watch
-                *existing.last_activity.lock().unwrap() = Instant::now();
+                existing.last_activity = Instant::now();
                 return;
-            } else {
-                // Path changed: signal cancellation to previous watcher and spawn new watcher
-                existing.cancel.store(true, Ordering::Relaxed);
-                let cancel = Arc::new(AtomicBool::new(false));
-                let last_act = Arc::new(Mutex::new(Instant::now()));
-                *existing = WatchedEntryInfo {
-                    path: file_path.clone(),
-                    cancel: cancel.clone(),
-                    last_activity: last_act.clone(),
-                };
-                (cancel, last_act)
             }
-        } else {
-            let cancel = Arc::new(AtomicBool::new(false));
-            let last_act = Arc::new(Mutex::new(Instant::now()));
-            watched.insert(
-                id,
-                WatchedEntryInfo {
-                    path: file_path.clone(),
-                    cancel: cancel.clone(),
-                    last_activity: last_act.clone(),
-                },
-            );
-            (cancel, last_act)
         }
-    };
-
-    std::thread::spawn(move || {
-        let mut last_mtime = std::fs::metadata(&file_path)
-            .ok()
-            .and_then(|m| m.modified().ok());
-
-        loop {
-            std::thread::sleep(std::time::Duration::from_secs(2));
-
-            if cancel_token.load(Ordering::Relaxed) {
+        while watched.len() >= MAX_WATCHED_PREVIEW_ENTRIES {
+            let Some(oldest_id) = watched
+                .iter()
+                .min_by_key(|(_, info)| info.last_activity)
+                .map(|(k, _)| *k)
+            else {
                 break;
+            };
+            watched.remove(&oldest_id);
+        }
+        watched.insert(
+            id,
+            WatchedEntryInfo {
+                app_handle,
+                path: file_path,
+                content_type,
+                keep_path_on_change,
+                last_mtime: initial_mtime,
+                last_activity: Instant::now(),
+            },
+        );
+        cvar.notify_one();
+    }
+
+    if !WATCHER_THREAD_STARTED.swap(true, Ordering::SeqCst) {
+        std::thread::spawn(run_file_preview_watcher_loop);
+    }
+}
+
+fn run_file_preview_watcher_loop() {
+    let (lock, cvar) = &*WATCHED_PREVIEW_ENTRIES;
+    loop {
+        let targets: Vec<(i64, std::path::PathBuf, Option<SystemTime>)> = {
+            let mut watched = lock.lock().unwrap_or_else(|e| e.into_inner());
+            while watched.is_empty() {
+                watched = cvar.wait(watched).unwrap_or_else(|e| e.into_inner());
             }
+            // Wait 2s between sweeps while allowing immediate wake on shutdown/update.
+            let (guard, _) = cvar
+                .wait_timeout(watched, Duration::from_secs(2))
+                .unwrap_or_else(|e| e.into_inner());
+            watched = guard;
+            watched.retain(|_, info| info.last_activity.elapsed().as_secs() < WATCH_IDLE_TIMEOUT_SECS);
+            watched
+                .iter()
+                .map(|(&id, info)| (id, info.path.clone(), info.last_mtime))
+                .collect()
+        };
 
-            let elapsed = last_activity.lock().unwrap().elapsed().as_secs();
-            if elapsed >= 3600 {
-                break;
-            }
-
-            if !file_path.exists() {
-                break;
-            }
-
-            let current_mtime = std::fs::metadata(&file_path)
-                .ok()
-                .and_then(|m| m.modified().ok());
-
-            if current_mtime != last_mtime {
-                last_mtime = current_mtime;
-                println!("File changed detected: {:?}", file_path);
-
-                if keep_path_on_change {
-                    touch_external_file_preview(&app_handle, id);
-                } else if let Some((new_content, preview)) =
-                    read_changed_file(&file_path, &content_type)
-                {
-                    let new_content = store_edited_image(&app_handle, id, &content_type, new_content);
-                    update_database_with_changes(&app_handle, id, &new_content, &preview);
+        let mut expired: Vec<(i64, std::path::PathBuf)> = Vec::new();
+        let mut changed: Vec<(i64, std::path::PathBuf, Option<SystemTime>)> = Vec::new();
+        for (id, path, last_mtime) in targets {
+            match std::fs::metadata(&path) {
+                Ok(meta) => {
+                    let current_mtime = meta.modified().ok();
+                    if current_mtime != last_mtime {
+                        changed.push((id, path, current_mtime));
+                    }
+                }
+                Err(_) => {
+                    expired.push((id, path));
                 }
             }
         }
 
-        let mut watched = WATCHED_PREVIEW_ENTRIES.lock().unwrap();
-        if let Some(existing) = watched.get(&id) {
-            if existing.cancel.load(Ordering::Relaxed)
-                || existing.last_activity.lock().unwrap().elapsed().as_secs() >= 3600
-                || !file_path.exists()
-            {
-                watched.remove(&id);
+        if !expired.is_empty() {
+            let mut watched = lock.lock().unwrap_or_else(|e| e.into_inner());
+            for (id, path) in expired {
+                if watched.get(&id).is_some_and(|info| info.path == path) {
+                    watched.remove(&id);
+                }
             }
         }
-    });
+
+        for (id, path, new_mtime) in changed {
+            let action = {
+                let mut watched = lock.lock().unwrap_or_else(|e| e.into_inner());
+                watched.get_mut(&id).and_then(|info| {
+                    if info.path != path {
+                        return None;
+                    }
+                    info.last_mtime = new_mtime;
+                    Some((
+                        info.app_handle.clone(),
+                        info.content_type.clone(),
+                        info.keep_path_on_change,
+                    ))
+                })
+            };
+            if let Some((app_handle, content_type, keep_path_on_change)) = action {
+                if keep_path_on_change {
+                    touch_external_file_preview(&app_handle, id);
+                } else if let Some((new_content, preview)) =
+                    read_changed_file(&path, &content_type)
+                {
+                    let new_content =
+                        store_edited_image(&app_handle, id, &content_type, new_content);
+                    update_database_with_changes(&app_handle, id, &new_content, &preview);
+                }
+            }
+        }
+    }
 }
 
 fn get_app_path_for_content_type(

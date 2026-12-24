@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { isTauriRuntime } from "../lib/tauriRuntime";
+import { fetchFirstJson, SERVICE_ORIGINS, serviceUrls } from "../lib/serviceEndpoints";
 import type { Announcement } from "../types/announcement";
 
 const DISMISSED_ANNOUNCEMENTS_KEY = "app.dismissed_announcements";
@@ -69,7 +70,7 @@ export function useAnnouncements() {
       const pingUrl =
         import.meta.env.VITE_TIEZ_ANNOUNCEMENT_PING_URL ||
         import.meta.env.VITE_PING_URL ||
-        `${import.meta.env.VITE_API_BASE_URL || "https://tiez.name666.top"}/api/v1/ping`;
+        `${import.meta.env.VITE_API_BASE_URL || SERVICE_ORIGINS[0]}/api/v1/ping`;
       
       // One id per device, shared with the startup ping. A device keeps the
       // id this window made before, so an update doesn't count it as new; the
@@ -79,15 +80,9 @@ export function useAnnouncements() {
       if (pingId) localStorage.setItem("device_id", pingId);
 
       const version = await getVersion();
-      const url = buildPingUrl(pingUrl, version, pingId);
-
-      const response = await fetch(url, {
-        signal: AbortSignal.timeout(5000),
-      });
-
-      if (!response.ok) throw new Error("Ping failed");
-
-      const data = await response.json();
+      const data = await fetchFirstJson<{ broadcasts?: Announcement[] }>(
+        serviceUrls(buildPingUrl(pingUrl, version, pingId))
+      );
       const fetchedBroadcasts = data.broadcasts || [];
 
       const dismissed = await getDismissedAnnouncements();

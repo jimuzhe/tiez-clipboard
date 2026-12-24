@@ -369,6 +369,31 @@ test('标签管理：选中某个标签按该标签加载记录', async ({ app, 
   await expect(screen.getByText(/^#链接收藏/)).toBeVisible();
 });
 
+test('标签管理：重命名时输入法确认候选的 Enter 不会提交', async ({ app, screen, browser }) => {
+  await app.open('/');
+  await screen.getByRole('button', '标签管理').tap();
+  await screen.getByRole('button', '链接收藏 · 13').tap();
+  await screen.getByRole('button', '链接收藏: 标签操作').tap();
+  await screen.getByRole('menuitem', '重命名').tap();
+  await screen.getByDisplayValue('链接收藏').fill('收藏夹');
+  await resetCalls(browser);
+  // The Enter that picks an IME candidate arrives while still composing.
+  await browser.evaluate(() => {
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', keyCode: 229, isComposing: true, bubbles: true }),
+    );
+    return null;
+  });
+  await sleep(300);
+  expect(await callsTo(browser, 'rename_tag_globally')).toEqual([]);
+  await expect(screen.getByDisplayValue('收藏夹')).toBeVisible();
+
+  await browser.keyboard.press('Enter');
+  await expect.poll(() => callsTo(browser, 'rename_tag_globally')).toEqual([
+    expect.objectContaining({ args: { oldName: '链接收藏', newName: '收藏夹' } }),
+  ]);
+});
+
 // In split view the per-row buttons are hidden by design (split-view.css) and
 // live in the detail pane's action bar; hovering a row makes it the pane's item.
 test('固定：悬停记录后，详情栏的固定按钮作用于该条', async ({ app, screen, browser }) => {
@@ -481,6 +506,178 @@ test('鼠标和方向键共用一个选中项：鼠标移到哪条就选中哪�
   expect((await state()).hoveredActions).toBe('visible');
 });
 
+// On Windows the keyboard hook takes Esc before the page. It learns from
+// set_menu_open that a menu is open and then sends "close-menu" instead of
+// hiding the window; these tests play the hook's part.
+const sendNavigationAction = (browser: { evaluate: (fn: (action: string) => null, action: string) => Promise<null> }, action: string) =>
+  browser.evaluate((payload: string) => {
+    for (const cb of [...(window as any).__tiezEventHandlers.get('navigation-action')]) cb({ payload });
+    return null;
+  }, action);
+const menuOpenForBackend = async (browser: Parameters<typeof calls>[0]) =>
+  (await callsTo(browser, 'set_menu_open')).at(-1)?.args?.open;
+
+test('排序菜单：Esc 只关菜单，窗口不隐藏；关掉后上下键和 Enter 照常可用', async ({ app, screen, browser }) => {
+  await app.open('/');
+  await expect(screen.getByRole('main').getByText(SAMPLE.chat.text)).toBeVisible();
+  await expect.poll(() => browser.evaluate(() => (window as any).__listenerCount('navigation-action'))).toBeGreaterThan(0);
+  await resetCalls(browser);
+  await screen.getByRole('button', /^记录排序/).tap();
+  const menu = screen.getByRole('menu', '记录排序');
+  await expect(menu).toBeVisible();
+  await expect.poll(() => menuOpenForBackend(browser)).toBe(true);
+
+  await sendNavigationAction(browser, 'close-menu');
+  await expect(menu).toBeHidden();
+  await expect.poll(() => menuOpenForBackend(browser)).toBe(false);
+  await sleep(300);
+  expect(await callsTo(browser, 'hide_window_cmd')).toEqual([]);
+
+  await sendNavigationAction(browser, 'down');
+  await sleep(150);
+  await sendNavigationAction(browser, 'down');
+  await sleep(150);
+  await sendNavigationAction(browser, 'enter');
+  await expect.poll(() => callsTo(browser, 'copy_to_clipboard')).toEqual([
+    expect.objectContaining({ args: expect.objectContaining({ id: SAMPLE.chat.id }) }),
+  ]);
+});
+
+test('详情栏 AI 菜单：Esc 只关菜单，窗口不隐藏', async ({ app, screen, browser }) => {
+  await app.open('/?set=ai_enabled:true');
+  const popover = () => browser.evaluate(() => document.querySelectorAll('.detail-action-popover').length);
+  await screen.getByRole('complementary').getByRole('button', 'AI 助手').tap();
+  await expect.poll(popover).toBe(1);
+  await expect.poll(() => menuOpenForBackend(browser)).toBe(true);
+  await sendNavigationAction(browser, 'close-menu');
+  await expect.poll(popover).toBe(0);
+  await expect.poll(() => menuOpenForBackend(browser)).toBe(false);
+  await sleep(300);
+  expect(await callsTo(browser, 'hide_window_cmd')).toEqual([]);
+});
+
+test('紧凑模式的更多菜单：Esc 只关菜单，窗口不隐藏', async ({ app, screen, browser }) => {
+  await browser.setViewport({ width: 420, height: 700 });
+  await app.open('/?compact=1');
+  const box = (selector: string) =>
+    browser.evaluate((s: string) => {
+      const r = document.querySelector(s)?.getBoundingClientRect();
+      return r && r.width > 0 ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;
+    }, selector);
+  await expect.poll(() => box('.history-item.compact')).not.toBeNull();
+  const row = (await box('.history-item.compact'))!;
+  await browser.mouse.move(row.x + 60, row.y + row.height / 2);
+  // A plain mouse click: tap() may first scroll the page by a pixel, and the
+  // menu closes on any scroll.
+  await expect.poll(() => box('.compact-more-btn')).not.toBeNull();
+  const button = (await box('.compact-more-btn'))!;
+  await browser.mouse.move(button.x + button.width / 2, button.y + button.height / 2);
+  await browser.mouse.down();
+  await browser.mouse.up();
+  const menu = screen.getByRole('menu', '更多操作');
+  await expect(menu).toBeVisible();
+  await expect.poll(() => menuOpenForBackend(browser)).toBe(true);
+  await sendNavigationAction(browser, 'close-menu');
+  await expect(menu).toBeHidden();
+  await expect.poll(() => menuOpenForBackend(browser)).toBe(false);
+  await sleep(300);
+  expect(await callsTo(browser, 'hide_window_cmd')).toEqual([]);
+});
+
+// Runs the page as on Windows, with the test playing the keyboard hook: it
+// takes Delete and sends "delete" unless the search box has focus.
+test('Windows：搜索框里 Delete 在文字中间只删字，光标在末尾才删选中的记录；离开搜索框照常删记录', async ({ app, screen, browser }) => {
+  await browser.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0.0.0' });
+    Object.defineProperty(navigator, 'platform', { get: () => 'Win32' });
+  });
+  await app.open('/');
+  const main = screen.getByRole('main');
+  await expect(main.getByText(SAMPLE.chat.text)).toBeVisible();
+  await expect.poll(() => browser.evaluate(() => (window as any).__listenerCount('navigation-action'))).toBeGreaterThan(0);
+  const searchFocused = async () => (await callsTo(browser, 'set_search_focused')).at(-1)?.args?.focused ?? false;
+  const pressDelete = async () => {
+    if (await searchFocused()) await browser.keyboard.press('Delete');
+    else await sendNavigationAction(browser, 'delete');
+    await sleep(300);
+  };
+  const deleted = async () => (await callsTo(browser, 'delete_clipboard_entry')).map((c) => c.args?.id);
+
+  const search = screen.getByRole('textbox', '搜索复制过的内容');
+  await search.tap();
+  await search.fill('资料');
+  await expect(main.getByText(SAMPLE.url.text)).toBeHidden();
+  await sendNavigationAction(browser, 'down');
+  await sleep(150);
+
+  // Caret between the two characters: Delete edits the text.
+  await browser.keyboard.press('ArrowLeft');
+  await pressDelete();
+  expect(await deleted()).toEqual([]);
+  await expect.poll(() => search.inputValue()).toBe('资');
+
+  // Caret at the end: nothing left to edit, so it deletes the selected entry.
+  await sleep(500);
+  await sendNavigationAction(browser, 'down');
+  await sleep(150);
+  await pressDelete();
+  await expect.poll(deleted).toEqual([SAMPLE.chat.id]);
+  expect(await search.inputValue()).toBe('资');
+
+  // Outside the search box the hook deletes the selected entry as before.
+  await search.fill('');
+  await expect(main.getByText(SAMPLE.url.text)).toBeVisible();
+  await browser.evaluate(() => {
+    (document.activeElement as HTMLElement | null)?.blur();
+    return null;
+  });
+  await expect.poll(searchFocused).toBe(false);
+  await sleep(500);
+  await sendNavigationAction(browser, 'down');
+  await sleep(150);
+  await sendNavigationAction(browser, 'down');
+  await sleep(150);
+  await pressDelete();
+  await expect.poll(async () => (await deleted()).length).toBe(2);
+});
+
+test('搜索框里按住 Delete：后面的字删完后不会接着删记录', async ({ app, screen, browser }) => {
+  await app.open('/');
+  const main = screen.getByRole('main');
+  await expect(main.getByText(SAMPLE.chat.text)).toBeVisible();
+  await expect.poll(() => browser.evaluate(() => (window as any).__listenerCount('navigation-action'))).toBeGreaterThan(0);
+  const search = screen.getByRole('textbox', '搜索复制过的内容');
+  await search.tap();
+  await search.fill('资料');
+  await expect(main.getByText(SAMPLE.url.text)).toBeHidden();
+  await sendNavigationAction(browser, 'down');
+  await sleep(150);
+  await browser.keyboard.press('ArrowLeft');
+  // The first press deletes the character; the repeats of the held key follow.
+  await browser.keyboard.press('Delete');
+  await browser.evaluate(() => {
+    for (let i = 0; i < 5; i += 1) {
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Delete', code: 'Delete', repeat: true, bubbles: true, cancelable: true }),
+      );
+    }
+    return null;
+  });
+  await expect.poll(() => search.inputValue()).toBe('资');
+  await sleep(500);
+  expect(await callsTo(browser, 'delete_clipboard_entry')).toEqual([]);
+});
+
+test('没有菜单时的 Esc 仍会隐藏窗口', async ({ app, screen, browser }) => {
+  await app.open('/');
+  await expect(screen.getByRole('main').getByText(SAMPLE.chat.text)).toBeVisible();
+  await expect.poll(() => browser.evaluate(() => (window as any).__listenerCount('navigation-action'))).toBeGreaterThan(0);
+  await resetCalls(browser);
+  // The menu closed while the key was on its way.
+  await sendNavigationAction(browser, 'close-menu');
+  await expect.poll(async () => (await callsTo(browser, 'hide_window_cmd')).length).toBe(1);
+});
+
 // The preview exposes window.__pushItem in place of the backend's
 // clipboard-update event; this checks how the list takes a new record.
 test('新复制的内容：出现在未固定记录的最前面，固定项仍在顶部', async ({ app, browser }) => {
@@ -583,6 +780,55 @@ test('搜索框标签：点击标签只筛选，不会粘贴下面的记录', as
     .toBe(`tag:${at.tag}`);
 });
 
+// The mock backend knows more tags than the sample records carry, like a tag
+// just created or one that sits only on older records.
+test('标签：搜索框下拉和编辑标签时，都列出当前记录上没有的标签', async ({ app, screen, browser }) => {
+  await app.open('/');
+  await expect(screen.getByRole('main').getByText(SAMPLE.chat.text)).toBeVisible();
+  await screen.getByRole('textbox', '搜索复制过的内容').tap();
+  const chips = () =>
+    browser.evaluate(() => [...document.querySelectorAll('.tag-filter-chip')].map((e) => (e as HTMLElement).dataset.tag));
+  await expect.poll(chips).toEqual(expect.arrayContaining(['工作', '设计', '旅行', '读书笔记']));
+
+  await screen.getByRole('complementary').getByRole('button', '编辑标签').tap();
+  const suggestions = () =>
+    browser.evaluate(() => document.querySelector('.detail-tag-suggestions')?.textContent ?? '');
+  await expect.poll(suggestions).toContain('旅行');
+});
+
+test('列表：隐藏窗口后回到顶部；窗口开着时只是重新获得焦点，位置不变', async ({ app, browser }) => {
+  await browser.setViewport({ width: 420, height: 700 });
+  await app.open('/?stress=60');
+  await expect.poll(() => browser.evaluate(() => (window as any).__listenerCount('clipboard-hidden'))).toBeGreaterThan(0);
+  const scrollTop = () =>
+    browser.evaluate(() => Math.round(document.querySelector('[data-virtuoso-scroller]')?.scrollTop ?? -1));
+  const send = (name: string) =>
+    browser.evaluate((event: string) => {
+      for (const cb of [...((window as any).__tiezEventHandlers.get(event) ?? [])]) cb({ payload: null });
+      return null;
+    }, name);
+  // The list has to be laid out before it can scroll that far.
+  await expect
+    .poll(() => browser.evaluate(() => document.querySelector('[data-virtuoso-scroller]')?.scrollHeight ?? 0))
+    .toBeGreaterThan(3000);
+  await browser.evaluate(() => {
+    document.querySelector('[data-virtuoso-scroller]')!.scrollTop = 1200;
+    return null;
+  });
+  await sleep(300);
+  expect(await scrollTop()).toBeGreaterThan(1000);
+
+  await send('clipboard-shown');
+  await sleep(400);
+  expect(await scrollTop()).toBeGreaterThan(1000);
+
+  await send('clipboard-hidden');
+  await expect.poll(scrollTop).toBe(0);
+  await send('clipboard-shown');
+  await sleep(400);
+  expect(await scrollTop()).toBe(0);
+});
+
 // The tag list floats over the records: a see-through fill lets their text
 // show through the tag names. Keep in step with THEMES in src/shared/config/themes.ts.
 const THEME_IDS = ['mica', 'macos', 'acrylic', 'retro', 'sticky-note', 'paper', 'terminal', 'receipt', 'ink'];
@@ -617,6 +863,62 @@ test('搜索框标签：每个主题的浅色和深色下，标签列表都不�
     return parts.length === 4 ? Number(parts[3]) : parts.length === 3 ? 1 : 0;
   };
   expect(fills.filter((f) => alpha(f.slice(f.indexOf('rgb'))) < 0.9)).toEqual([]);
+});
+
+// The sticky note theme's buttons are full pills. A box of several lines that
+// takes the button radius turns into an oval and its content spills out.
+test('标签编辑框和标签菜单：每个主题的浅色和深色下，圆角都不超过 12px', async ({ app, browser }) => {
+  const click = (selector: string) =>
+    browser.evaluate((s: string) => {
+      const button = document.querySelector<HTMLElement>(s);
+      button?.click();
+      return button !== null;
+    }, selector);
+  const radius = (selector: string) =>
+    browser.evaluate((s: string) => {
+      const box = document.querySelector(s);
+      return box ? parseFloat(getComputedStyle(box).borderTopLeftRadius) : null;
+    }, selector);
+  const tooRound: string[] = [];
+  for (const theme of THEME_IDS) {
+    for (const mode of ['light', 'dark']) {
+      await app.open(`/?set=app.theme:${theme},app.color_mode:${mode}`);
+      const check = async (selector: string) => {
+        await expect.poll(() => radius(selector)).not.toBeNull();
+        const value = (await radius(selector))!;
+        if (value > 12) tooRound.push(`${theme} ${mode} ${selector} ${value}px`);
+      };
+      await expect.poll(() => click('.detail-actions button[aria-label="编辑标签"]')).toBe(true);
+      await check('.detail-tag-editor');
+      await check('.detail-tag-input-row .tag-input');
+      await expect.poll(() => click('button[title="标签管理"]')).toBe(true);
+      await expect.poll(() => click('.tag-target-action-btn')).toBe(true);
+      await check('.tag-manager-action-menu');
+    }
+  }
+  expect(tooRound).toEqual([]);
+});
+
+// macOS cuts the window to a 16pt corner. A border drawn with a smaller radius
+// runs outside that cut and disappears in the corners.
+test('Mac 主窗口：每个主题的浅色和深色下，外框圆角都和系统窗口一致', async ({ app, browser }) => {
+  await browser.addInitScript(() => {
+    Object.defineProperty(navigator, 'platform', { get: () => 'MacIntel' });
+  });
+  const wrong: string[] = [];
+  // Mica is Windows only; a Mac shows the macOS theme instead.
+  for (const theme of THEME_IDS.filter((id) => id !== 'mica')) {
+    for (const mode of ['light', 'dark']) {
+      await app.open(`/?set=app.theme:${theme},app.color_mode:${mode}`);
+      const themed = () => browser.evaluate((t: string) => document.body.classList.contains(`theme-${t}`), theme);
+      await expect.poll(themed).toBe(true);
+      const radii = await browser.evaluate(() =>
+        [document.documentElement, document.body, document.getElementById('root')!].map((e) => getComputedStyle(e).borderTopLeftRadius).join(' '),
+      );
+      if (radii !== '16px 16px 16px') wrong.push(`${theme} ${mode} ${radii}`);
+    }
+  }
+  expect(wrong).toEqual([]);
 });
 
 // Only a press and release on the same record pastes it.
@@ -726,4 +1028,50 @@ test('渲染崩溃：ErrorBoundary 显示兜底界面和重新加载按钮', asy
   await expect(alert.getByRole('button', '重新加载')).toBeVisible();
   // The crash is the point of this test; keep afterEach strict for the rest.
   await clearPageErrors(browser);
+});
+
+// The window is a transparent square; only the rounded shell may paint. A
+// background on html or body fills the square, and macOS then draws the
+// window's edge around it: black corners outside the rounded ones.
+test('每个主题：圆角外面不画底色', async ({ app, screen, browser }) => {
+  await app.open('/');
+  await expect(screen.getByRole('main').getByText(SAMPLE.chat.text)).toBeVisible();
+  const themes = ['sticky-note', 'acrylic', 'mica', 'macos', 'paper', 'ink', 'terminal', 'receipt', 'retro'];
+  const painted = await browser.evaluate((names: string[]) => {
+    const keep = document.body.className;
+    const found: string[] = [];
+    for (const name of names) {
+      document.body.className = `${keep.replace(/theme-\S+/g, '')} theme-${name}`;
+      for (const element of [document.documentElement, document.body]) {
+        const { backgroundColor, backgroundImage } = getComputedStyle(element);
+        if (backgroundImage !== 'none' || !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(backgroundColor)) {
+          found.push(`${name} ${element.tagName}: ${backgroundColor} ${backgroundImage}`);
+        }
+      }
+    }
+    document.body.className = keep;
+    return found;
+  }, themes);
+  expect(painted).toEqual([]);
+});
+
+// The Windows mouse hook takes the wheel over unless the page reports it.
+test('Windows：滚轮到了页面就报告，连续滚动不刷屏', async ({ app, screen, browser }) => {
+  await browser.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', { get: () => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0.0.0' });
+    Object.defineProperty(navigator, 'platform', { get: () => 'Win32' });
+  });
+  await app.open('/');
+  await expect(screen.getByRole('main').getByText(SAMPLE.chat.text)).toBeVisible();
+  const reports = async () => (await callsTo(browser, 'wheel_reached_page')).length;
+  expect(await reports()).toBe(0);
+  const wheel = () =>
+    browser.evaluate(() => {
+      for (let i = 0; i < 10; i++) document.querySelector('main')!.dispatchEvent(new WheelEvent('wheel', { deltaY: 40, bubbles: true }));
+    });
+  await wheel();
+  await expect.poll(reports).toBe(1);
+  await sleep(600);
+  await wheel();
+  await expect.poll(reports).toBe(2);
 });

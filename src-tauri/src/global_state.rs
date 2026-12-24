@@ -129,4 +129,12 @@ pub static NAVIGATION_MODE_ACTIVE: AtomicBool = AtomicBool::new(false);
 /// The first search result shows as selected (Enter would paste it) while
 /// keyboard mode is still off. The plain-paste hotkey then pastes that row.
 pub static SEARCH_TOP_HIT_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// The search box has keyboard focus: Delete may be editing its text, so the
+/// Windows keyboard hook leaves that key to the page.
+pub static SEARCH_FOCUSED: AtomicBool = AtomicBool::new(false);
+/// Unpinned, but top-most for now, to stay above a panel of the app in front.
+#[cfg(target_os = "windows")]
+pub static RAISED_OVER_POPUP: AtomicBool = AtomicBool::new(false);
+/// A menu is open over the clipboard list: Esc closes it, not the window.
+pub static MENU_OPEN: AtomicBool = AtomicBool::new(false);
 pub static IS_MAIN_WINDOW_FOCUSED: AtomicBool = AtomicBool::new(false);

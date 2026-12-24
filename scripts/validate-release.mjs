@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { serviceUrls } from "./service-endpoints.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const versions = JSON.parse(readFileSync(resolve(root, "versions.json"), "utf8"));
@@ -48,17 +49,26 @@ for (const [source, value] of [
   }
 }
 
-const endpoint = tauriConfig.plugins?.updater?.endpoints?.[0] || "";
-for (const placeholder of ["{{target}}", "{{arch}}", "{{current_version}}"]) {
-  if (!endpoint.includes(placeholder)) {
-    fail(`updater endpoint is missing ${placeholder}`);
+const endpoints = tauriConfig.plugins?.updater?.endpoints ?? [];
+if (!endpoints.length) {
+  fail("no updater endpoint is configured");
+}
+for (const endpoint of endpoints) {
+  for (const placeholder of ["{{target}}", "{{arch}}", "{{current_version}}"]) {
+    if (!endpoint.includes(placeholder)) {
+      fail(`updater endpoint is missing ${placeholder}`);
+    }
+  }
+  if (!endpoint.startsWith("https://")) {
+    fail("updater endpoint must use HTTPS");
+  }
+  if (!endpoint.includes(`channel=${channel}`)) {
+    fail(`updater endpoint does not target the ${channel} channel`);
   }
 }
-if (!endpoint.startsWith("https://")) {
-  fail("updater endpoint must use HTTPS");
-}
-if (!endpoint.includes(`channel=${channel}`)) {
-  fail(`updater endpoint does not target the ${channel} channel`);
+// A build on the TieZ server must keep its fallback address.
+if (endpoints.length && endpoints.join() !== serviceUrls(endpoints[0]).join()) {
+  fail("updater endpoints must list every service address, newest first");
 }
 
 const tag = (process.env.GITHUB_REF_NAME || "").trim();

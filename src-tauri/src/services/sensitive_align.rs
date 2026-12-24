@@ -32,13 +32,15 @@ fn run_alignment(app_handle: AppHandle) {
     let mut cursor_ts = i64::MAX;
     let mut cursor_id = i64::MAX;
     let batch_size = 200;
+    let mut completed_cleanly = false;
+    let mut had_errors = false;
 
     loop {
         let conn_guard = match db_state.conn.lock() {
             Ok(c) => c,
             Err(_) => {
-                thread::sleep(Duration::from_millis(50));
-                continue;
+                // Poisoned mutex: exit instead of spinning forever.
+                break;
             }
         };
 
@@ -84,6 +86,7 @@ fn run_alignment(app_handle: AppHandle) {
         }
 
         if batch.is_empty() {
+            completed_cleanly = true;
             break;
         }
 
@@ -98,7 +101,9 @@ fn run_alignment(app_handle: AppHandle) {
             if *is_sensitive
                 && (!content_encrypted || !preview_encrypted || (html.is_some() && !html_encrypted))
             {
-                let _ = db_state.repo.encrypt_entry_with_conn(&conn_guard, *id);
+                if db_state.repo.encrypt_entry_with_conn(&conn_guard, *id).is_err() {
+                    had_errors = true;
+                }
             } else if !*is_sensitive
                 && (encryption::is_encrypted_value(content)
                     || encryption::is_encrypted_value(preview)
@@ -107,7 +112,9 @@ fn run_alignment(app_handle: AppHandle) {
                         .map(|h| encryption::is_encrypted_value(h))
                         .unwrap_or(false))
             {
-                let _ = db_state.repo.decrypt_entry_with_conn(&conn_guard, *id);
+                if db_state.repo.decrypt_entry_with_conn(&conn_guard, *id).is_err() {
+                    had_errors = true;
+                }
             }
         }
 
@@ -115,6 +122,7 @@ fn run_alignment(app_handle: AppHandle) {
             cursor_ts = *ts;
             cursor_id = *id;
         } else {
+            completed_cleanly = true;
             break;
         }
 
@@ -122,7 +130,9 @@ fn run_alignment(app_handle: AppHandle) {
         thread::sleep(Duration::from_millis(50));
     }
 
-    let _ = db_state
-        .settings_repo
-        .set("db.sensitive_alignment_done", "true");
+    if completed_cleanly && !had_errors {
+        let _ = db_state
+            .settings_repo
+            .set("db.sensitive_alignment_done", "true");
+    }
 }

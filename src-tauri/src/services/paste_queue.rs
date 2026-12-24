@@ -1,5 +1,5 @@
 use crate::app_state::{AppDataDir, PasteQueue, SessionHistory};
-use crate::app::commands::hotkey_cmd::{sync_registered_hotkeys, sync_registered_hotkeys_on_main_thread};
+use crate::app::commands::hotkey_cmd::sync_registered_hotkeys_on_main_thread;
 use crate::database::DbState;
 use crate::error::AppResult;
 use crate::infrastructure::repository::clipboard_repo::ClipboardRepository;
@@ -26,12 +26,18 @@ pub fn set_paste_queue(
     item_ids: Vec<i64>,
 ) -> AppResult<()> {
     if item_ids.is_empty() {
-        state.inner().0.lock().unwrap().items.clear();
-        let _ = sync_registered_hotkeys(&app_handle);
+        state
+            .inner()
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .items
+            .clear();
+        sync_registered_hotkeys_on_main_thread(&app_handle);
         return Ok(());
     }
 
-    let mut queue = state.inner().0.lock().unwrap();
+    let mut queue = state.inner().0.lock().unwrap_or_else(|e| e.into_inner());
     queue.items.clear();
     for id in item_ids {
         queue.items.push_back(id);
@@ -40,38 +46,9 @@ pub fn set_paste_queue(
     queue.last_pasted_content = None;
     drop(queue);
 
-    // Automatically prepare the first item
-    prepare_next_paste_item(&app_handle);
-    let _ = sync_registered_hotkeys(&app_handle);
+    sync_registered_hotkeys_on_main_thread(&app_handle);
 
     Ok(())
-}
-
-fn prepare_next_paste_item(app_handle: &tauri::AppHandle) {
-    let state = app_handle.state::<PasteQueue>();
-    let db_state = app_handle.state::<DbState>();
-    let session = app_handle.state::<SessionHistory>();
-
-    let next_id = {
-        let queue = state.inner().0.lock().unwrap();
-        queue.items.front().copied()
-    };
-
-    if let Some(id) = next_id {
-        // Find content
-        let content_opt = if id < 0 {
-            let s = session.inner().0.lock().unwrap();
-            s.iter().find(|i| i.id == id).map(|i| i.content.clone())
-        } else {
-            db_state.repo.get_entry_content(id).unwrap_or(None)
-        };
-
-        if let Some(_) = content_opt {
-            // Logic to prepare next item
-        }
-    } else {
-        let _ = app_handle.emit("queue-finished", ());
-    }
 }
 
 #[tauri::command]
@@ -98,23 +75,40 @@ async fn paste_next_step_inner(app_handle: tauri::AppHandle) {
         .and_then(|w| w.is_visible().ok())
         .unwrap_or(false);
 
-    // 1. Pop item from queue (Scope the lock)
+    // Check OS paste permission before popping or deleting any queued item.
+    if let Err(err) = crate::services::clipboard_ops::require_paste_permission(&app_handle) {
+        eprintln!("[WARN] Sequential paste skipped: {err}");
+        return;
+    }
+
+    // 1. Peek item from queue (only pop after clipboard preparation succeeds).
     let id_opt = {
-        let mut queue = state.inner().0.lock().unwrap();
+        let mut queue = state.inner().0.lock().unwrap_or_else(|e| e.into_inner());
         queue.last_action_was_paste = true;
-        queue.items.pop_front()
+        queue.items.front().copied()
     };
 
     if let Some(id) = id_opt {
         // 2. Get Content (DB Lock acquired here, safe because Queue lock is released)
         let entry_opt = if id < 0 {
-            let s = session.inner().0.lock().unwrap();
+            let s = session.inner().0.lock().unwrap_or_else(|e| e.into_inner());
             s.iter().find(|i| i.id == id).cloned()
         } else {
             db_state.repo.get_entry_by_id(id).unwrap_or(None)
         };
 
-        if let Some(entry) = entry_opt {
+        let Some(entry) = entry_opt else {
+            // Entry was deleted from history; drop stale id from the front.
+            let mut queue = state.inner().0.lock().unwrap_or_else(|e| e.into_inner());
+            if queue.items.front().copied() == Some(id) {
+                queue.items.pop_front();
+            }
+            drop(queue);
+            let _ = app_handle.emit("queue-item-pasted", id);
+            return;
+        };
+
+        if true {
             let c_type = entry.content_type;
             let content = crate::services::clipboard_ops::with_current_entry_file(
                 &app_handle,
@@ -127,7 +121,7 @@ async fn paste_next_step_inner(app_handle: tauri::AppHandle) {
             // CRITICAL: Update last_pasted_content BEFORE modifying clipboard to prevent race condition
             // where the monitor sees the change before we've marked it as an echo.
             {
-                let mut queue = state.inner().0.lock().unwrap();
+                let mut queue = state.inner().0.lock().unwrap_or_else(|e| e.into_inner());
                 queue.last_pasted_content = Some(content.clone());
             }
 
@@ -150,10 +144,16 @@ async fn paste_next_step_inner(app_handle: tauri::AppHandle) {
                     eprintln!(
                         "[ERROR] Failed to prepare clipboard payload for sequential paste: {err}"
                     );
-                    // Item already popped; mark progress so the queue can continue on next step.
-                    let _ = app_handle.emit("queue-item-pasted", id);
+                    // Keep the item at the front of the queue so the user does not silently lose it.
                 }
                 Ok(()) => {
+                    // Pop only now that clipboard payload preparation succeeded.
+                    {
+                        let mut queue = state.inner().0.lock().unwrap_or_else(|e| e.into_inner());
+                        if queue.items.front().copied() == Some(id) {
+                            queue.items.pop_front();
+                        }
+                    }
                     // 4. Focus management before paste keystroke.
                     //    - If TieZ window WAS open (user had it open and used it), we need to
                     //      restore focus to the previous app, because clicking in TieZ stole it.
@@ -219,8 +219,8 @@ async fn paste_next_step_inner(app_handle: tauri::AppHandle) {
                         Some(&c_type),
                     );
 
-                    // Settle time
-                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    // Settle time (non-blocking async sleep)
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
 
                     // 7. Perform deletion if delete_after_paste is enabled
                     let delete_after_paste = {

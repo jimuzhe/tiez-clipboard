@@ -199,6 +199,85 @@ pub async fn get_associated_apps(
     }
 }
 
+/// The app links open with: the one chosen in 打开方式, else the default
+/// browser.
+fn link_opener_path(state: &State<'_, crate::database::DbState>) -> Option<String> {
+    use crate::infrastructure::repository::settings_repo::SettingsRepository;
+    let chosen = state
+        .settings_repo
+        .get("app.url")
+        .ok()
+        .flatten()
+        .filter(|path: &String| !path.trim().is_empty());
+    if chosen.is_some() {
+        return chosen;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        return crate::infrastructure::windows_api::apps::default_browser_path();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return crate::infrastructure::macos_api::apps::default_browser_path();
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
+/// That app's icon, large enough for the link preview card (36pt) on a
+/// high-density screen.
+#[tauri::command]
+pub fn get_link_opener_icon(state: State<'_, crate::database::DbState>) -> Option<String> {
+    let path = link_opener_path(&state)?;
+    #[cfg(target_os = "windows")]
+    {
+        return crate::infrastructure::windows_api::apps::get_executable_icon_sized(&path, 96);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return crate::infrastructure::macos_api::apps::get_app_icon_sized(&path, 128.0);
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// The app path this device last recorded under `source_app`. Entries synced
+/// from another device carry only the app's name, so this lets them show the
+/// icon of the same app here.
+pub(crate) fn find_source_app_path_with_conn(
+    conn: &Connection,
+    source_app: &str,
+) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT source_app_path FROM clipboard_history
+         WHERE source_app = ?1 COLLATE NOCASE
+           AND source_app_path IS NOT NULL AND TRIM(source_app_path) != ''
+         ORDER BY id DESC LIMIT 1",
+        params![source_app],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
+#[tauri::command]
+pub fn find_source_app_path(
+    state: State<'_, crate::database::DbState>,
+    source_app: String,
+) -> AppResult<Option<String>> {
+    let name = source_app.trim();
+    if name.is_empty() {
+        return Ok(None);
+    }
+    let conn = state
+        .conn
+        .lock()
+        .map_err(|_| AppError::Internal("Database busy".into()))?;
+    Ok(find_source_app_path_with_conn(&conn, name)?)
+}
+
 #[tauri::command]
 pub fn get_executable_icon(executable_path: String) -> AppResult<Option<String>> {
     #[cfg(target_os = "windows")]
@@ -798,7 +877,7 @@ pub fn check_is_admin() -> bool {
 }
 
 #[tauri::command]
-pub fn set_data_path(app_handle: AppHandle, new_path: String) -> AppResult<()> {
+pub async fn set_data_path(app_handle: AppHandle, new_path: String) -> AppResult<()> {
     // Moving it would be undone at the next start (see portable_data_dir).
     if crate::app::setup::portable_data_dir().is_some() {
         return Err(AppError::Validation(
@@ -806,7 +885,7 @@ pub fn set_data_path(app_handle: AppHandle, new_path: String) -> AppResult<()> {
         ));
     }
     let clean_path = new_path.trim().to_string();
-    let new_data_path = std::path::Path::new(&clean_path);
+    let new_data_path = std::path::PathBuf::from(&clean_path);
     if !new_data_path.exists() {
         return Err(AppError::Validation("Directory does not exist".to_string()));
     }
@@ -823,18 +902,42 @@ pub fn set_data_path(app_handle: AppHandle, new_path: String) -> AppResult<()> {
         ));
     }
 
-    let old_path_buf = app_handle.state::<AppDataDir>().0.lock().unwrap().clone();
-    if std::fs::canonicalize(&old_path_buf).ok() == std::fs::canonicalize(new_data_path).ok() {
+    let old_path_buf = app_handle
+        .state::<AppDataDir>()
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if std::fs::canonicalize(&old_path_buf).ok() == std::fs::canonicalize(&new_data_path).ok() {
         return Ok(());
     }
+
+    let app_for_blocking = app_handle.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        set_data_path_blocking(&app_for_blocking, &old_path_buf, &new_data_path, &clean_path)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("Data path migration task failed: {e}")))?
+}
+
+fn set_data_path_blocking(
+    app_handle: &AppHandle,
+    old_path_buf: &std::path::Path,
+    new_data_path: &std::path::Path,
+    clean_path: &str,
+) -> AppResult<()> {
     // Keep the original key recoverable and refuse to merge different key stores.
     for name in ["master.key", "master.key.dpapi"] {
         let source = old_path_buf.join(name);
         let destination = new_data_path.join(name);
-        if !source.exists() { continue; }
+        if !source.exists() {
+            continue;
+        }
         let bytes = std::fs::read(&source).map_err(AppError::from)?;
         if destination.exists() && std::fs::read(&destination).map_err(AppError::from)? != bytes {
-            return Err(AppError::Validation("这个目录使用了其他加密密钥。\n请选择空目录。".into()));
+            return Err(AppError::Validation(
+                "这个目录使用了其他加密密钥。\n请选择空目录。".into(),
+            ));
         }
     }
     for name in ["master.key", "master.key.dpapi"] {
@@ -844,84 +947,94 @@ pub fn set_data_path(app_handle: AppHandle, new_path: String) -> AppResult<()> {
             use std::io::Write;
             let mut options = std::fs::OpenOptions::new();
             options.write(true).create_new(true);
-            #[cfg(unix)] { use std::os::unix::fs::OpenOptionsExt; options.mode(0o600); }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
             let mut output = options.open(&destination).map_err(AppError::from)?;
-            output.write_all(&std::fs::read(&source).map_err(AppError::from)?).map_err(AppError::from)?;
+            output
+                .write_all(&std::fs::read(&source).map_err(AppError::from)?)
+                .map_err(AppError::from)?;
             output.sync_all().map_err(AppError::from)?;
         }
     }
 
     // 1. Migrate data folders if they exist in the OLD path
-    {
-        for folder in ["attachments", "emoji_favorites"] {
-            let old_folder = old_path_buf.join(folder);
-            let new_folder = new_data_path.join(folder);
+    for folder in ["attachments", "emoji_favorites"] {
+        let old_folder = old_path_buf.join(folder);
+        let new_folder = new_data_path.join(folder);
 
-            if old_folder.exists() && old_folder.is_dir() {
-                if let Err(_) = std::fs::rename(&old_folder, &new_folder) {
-                    if let Err(copy_err) = copy_dir_recursive(&old_folder, &new_folder) {
-                        return Err(AppError::Internal(format!(
-                            "Failed to copy {}: {}",
-                            folder, copy_err
-                        )));
-                    } else {
-                        let _ = std::fs::remove_dir_all(&old_folder);
-                    }
-                }
-            }
-        }
-
-        // 1.2 Migrate database files (main + WAL/SHM)
-        let db_files = ["clipboard.db", "clipboard.db-wal", "clipboard.db-shm"];
-        for name in db_files {
-            let old_db = old_path_buf.join(name);
-            if !old_db.exists() {
-                continue;
-            }
-            let new_db = new_data_path.join(name);
-            if new_db.exists() {
-                // Avoid overwriting any existing DB in new path
-                let backup = new_data_path.join(format!("{}.backup", name));
-                if backup.exists() {
-                    let _ = std::fs::remove_file(&backup);
-                }
-                let _ = std::fs::rename(&new_db, &backup);
-            }
-            if let Err(_) = std::fs::rename(&old_db, &new_db) {
-                if let Err(copy_err) = std::fs::copy(&old_db, &new_db) {
+        if old_folder.exists() && old_folder.is_dir() {
+            if std::fs::rename(&old_folder, &new_folder).is_err() {
+                if let Err(copy_err) = copy_dir_recursive(&old_folder, &new_folder) {
                     return Err(AppError::Internal(format!(
                         "Failed to copy {}: {}",
-                        name, copy_err
+                        folder, copy_err
                     )));
                 } else {
-                    let _ = std::fs::remove_file(&old_db);
+                    let _ = std::fs::remove_dir_all(&old_folder);
                 }
             }
         }
     }
 
-    // 1.3 Rewrite internal attachment paths inside DB (if DB exists in new path)
+    // 1.2 Create a consistent single-file snapshot of the live WAL database via
+    // `VACUUM INTO` while holding the DB lock, instead of copying/renaming live
+    // `-wal`/`-shm` files out from under an open Connection.
     let new_db_path = new_data_path.join("clipboard.db");
-    if new_db_path.exists() {
-        rewrite_attachment_paths_in_db(&new_db_path, &old_path_buf, new_data_path)?;
-        rewrite_emoji_favorites_in_db(&new_db_path, &old_path_buf, new_data_path)?;
-        rewrite_custom_background_in_db(&new_db_path, &old_path_buf, new_data_path)?;
+    for name in ["clipboard.db", "clipboard.db-wal", "clipboard.db-shm"] {
+        let target = new_data_path.join(name);
+        if target.exists() {
+            let backup = new_data_path.join(format!("{}.backup", name));
+            if backup.exists() {
+                let _ = std::fs::remove_file(&backup);
+            }
+            let _ = std::fs::rename(&target, &backup);
+        }
     }
 
-    // 2. Save new path to a persistent config file
-    let config_dir = crate::app::setup::default_app_data_dir(app_handle.path()).map_err(AppError::from)?;
+    {
+        let db_state = app_handle.state::<crate::database::DbState>();
+        let conn = db_state.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        let target_str = new_db_path.to_string_lossy().to_string();
+        conn.execute("VACUUM INTO ?1", params![target_str])
+            .map_err(|e| AppError::Internal(format!("Failed to snapshot database: {e}")))?;
+    }
+
+    // 1.3 Rewrite internal attachment/emoji/background paths inside a single transaction.
+    if new_db_path.exists() {
+        let mut conn = Connection::open(&new_db_path).map_err(AppError::from)?;
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(AppError::from)?;
+        rewrite_attachment_paths_in_conn(&tx, old_path_buf, new_data_path)?;
+        rewrite_emoji_favorites_in_conn(&tx, old_path_buf, new_data_path)?;
+        rewrite_custom_background_in_conn(&tx, old_path_buf, new_data_path)?;
+        tx.commit().map_err(AppError::from)?;
+    }
+
+    // 2. Save new path to a persistent config file (atomic write + rename).
+    let config_dir =
+        crate::app::setup::default_app_data_dir(app_handle.path()).map_err(AppError::from)?;
     if !config_dir.exists() {
         std::fs::create_dir_all(&config_dir).map_err(AppError::from)?;
     }
 
     let redirect_file = config_dir.join("datapath.txt");
-    std::fs::write(&redirect_file, &clean_path).map_err(AppError::from)?;
+    let temp_redirect = config_dir.join("datapath.txt.tmp");
+    std::fs::write(&temp_redirect, clean_path).map_err(AppError::from)?;
+    if std::fs::rename(&temp_redirect, &redirect_file).is_err() {
+        let _ = std::fs::remove_file(&temp_redirect);
+        std::fs::write(&redirect_file, clean_path).map_err(AppError::from)?;
+    }
 
     Ok(())
 }
 
-fn rewrite_attachment_paths_in_db(
-    db_path: &std::path::Path,
+fn rewrite_attachment_paths_in_conn(
+    conn: &Connection,
     old_base: &std::path::Path,
     new_base: &std::path::Path,
 ) -> AppResult<()> {
@@ -936,23 +1049,23 @@ fn rewrite_attachment_paths_in_db(
     let old_prefix_slash = old_prefix.replace('\\', "/");
     let new_prefix_slash = new_prefix.replace('\\', "/");
 
-    let conn = Connection::open(db_path).map_err(AppError::from)?;
-
     let mut stmt = conn
         .prepare("SELECT id, content, html_content FROM clipboard_history WHERE is_external = 1 OR html_content IS NOT NULL")
         .map_err(AppError::from)?;
 
-    let rows = stmt
+    let rows: Vec<(i64, String, Option<String>)> = stmt
         .query_map([], |row| {
             let id: i64 = row.get(0)?;
             let content: String = row.get(1)?;
             let html_content: Option<String> = row.get(2)?;
             Ok((id, content, html_content))
         })
+        .map_err(AppError::from)?
+        .collect::<Result<Vec<_>, _>>()
         .map_err(AppError::from)?;
+    drop(stmt);
 
-    for row in rows {
-        let (id, content_raw, html_raw) = row.map_err(AppError::from)?;
+    for (id, content_raw, html_raw) in rows {
         let mut content_new: Option<String> = None;
         let mut html_new: Option<String> = None;
 
@@ -962,7 +1075,7 @@ fn rewrite_attachment_paths_in_db(
             &new_prefix,
             &old_prefix_slash,
             &new_prefix_slash,
-        ) {
+        )? {
             content_new = Some(updated);
         }
 
@@ -973,7 +1086,7 @@ fn rewrite_attachment_paths_in_db(
                 &new_prefix,
                 &old_prefix_slash,
                 &new_prefix_slash,
-            ) {
+            )? {
                 html_new = Some(updated);
             }
         }
@@ -995,8 +1108,8 @@ fn rewrite_attachment_paths_in_db(
     Ok(())
 }
 
-fn rewrite_emoji_favorites_in_db(
-    db_path: &std::path::Path,
+fn rewrite_emoji_favorites_in_conn(
+    conn: &Connection,
     old_base: &std::path::Path,
     new_base: &std::path::Path,
 ) -> AppResult<()> {
@@ -1011,7 +1124,6 @@ fn rewrite_emoji_favorites_in_db(
     let old_prefix_slash = old_prefix.replace('\\', "/");
     let new_prefix_slash = new_prefix.replace('\\', "/");
 
-    let conn = Connection::open(db_path).map_err(AppError::from)?;
     let value: Option<String> = conn
         .query_row(
             "SELECT value FROM settings WHERE key = 'app.emoji_favorites'",
@@ -1056,12 +1168,11 @@ fn rewrite_emoji_favorites_in_db(
     Ok(())
 }
 
-fn rewrite_custom_background_in_db(
-    db_path: &std::path::Path,
+fn rewrite_custom_background_in_conn(
+    conn: &Connection,
     old_base: &std::path::Path,
     new_base: &std::path::Path,
 ) -> AppResult<()> {
-    let conn = Connection::open(db_path).map_err(AppError::from)?;
     let value: Option<String> = conn
         .query_row(
             "SELECT value FROM settings WHERE key = 'app.custom_background'",
@@ -1094,7 +1205,7 @@ fn rewrite_custom_background_in_db(
             std::fs::create_dir_all(parent).map_err(AppError::from)?;
         }
         if !new_path.exists() {
-            if let Err(_) = std::fs::rename(&old_path, &new_path) {
+            if std::fs::rename(&old_path, &new_path).is_err() {
                 std::fs::copy(&old_path, &new_path).map_err(AppError::from)?;
                 let _ = std::fs::remove_file(&old_path);
             }
@@ -1119,7 +1230,7 @@ fn rewrite_content_path(
     new_prefix: &str,
     old_prefix_slash: &str,
     new_prefix_slash: &str,
-) -> Option<String> {
+) -> AppResult<Option<String>> {
     let replace_prefix = |v: &str| -> Option<String> {
         if v.starts_with(old_prefix) {
             return Some(format!("{}{}", new_prefix, &v[old_prefix.len()..]));
@@ -1137,18 +1248,23 @@ fn rewrite_content_path(
     if crate::infrastructure::encryption::is_encrypted_value(value) {
         #[cfg(not(feature = "portable"))]
         {
-            let plain = crate::database::encryption::decrypt_value(value)
-                .unwrap_or_else(|| value.to_string());
+            let Some(plain) = crate::database::encryption::decrypt_value(value) else {
+                return Ok(None);
+            };
             if let Some(updated_plain) = replace_prefix(&plain) {
                 let encrypted = crate::database::encryption::encrypt_value(&updated_plain)
-                    .unwrap_or(updated_plain);
-                return Some(encrypted);
+                    .ok_or_else(|| {
+                        AppError::Internal(
+                            "Encryption unavailable while migrating protected records".to_string(),
+                        )
+                    })?;
+                return Ok(Some(encrypted));
             }
         }
-        return None;
+        return Ok(None);
     }
 
-    replace_prefix(value)
+    Ok(replace_prefix(value))
 }
 
 fn rewrite_html_paths(
@@ -1157,7 +1273,7 @@ fn rewrite_html_paths(
     new_prefix: &str,
     old_prefix_slash: &str,
     new_prefix_slash: &str,
-) -> Option<String> {
+) -> AppResult<Option<String>> {
     let replace_any = |v: &str| -> Option<String> {
         let mut updated = v.replace(old_prefix, new_prefix);
         updated = updated.replace(old_prefix_slash, new_prefix_slash);
@@ -1171,18 +1287,24 @@ fn rewrite_html_paths(
     if crate::infrastructure::encryption::is_encrypted_value(value) {
         #[cfg(not(feature = "portable"))]
         {
-            let plain = crate::database::encryption::decrypt_value(value)
-                .unwrap_or_else(|| value.to_string());
+            let Some(plain) = crate::database::encryption::decrypt_value(value) else {
+                return Ok(None);
+            };
             if let Some(updated_plain) = replace_any(&plain) {
                 let encrypted = crate::database::encryption::encrypt_value(&updated_plain)
-                    .unwrap_or(updated_plain);
-                return Some(encrypted);
+                    .ok_or_else(|| {
+                        AppError::Internal(
+                            "Encryption unavailable while migrating protected HTML records"
+                                .to_string(),
+                        )
+                    })?;
+                return Ok(Some(encrypted));
             }
         }
-        return None;
+        return Ok(None);
     }
 
-    replace_any(value)
+    Ok(replace_any(value))
 }
 
 fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
@@ -1225,6 +1347,24 @@ pub fn request_macos_permissions() -> bool {
     {
         true
     }
+}
+
+/// Opened from the DMG or a download still in quarantine (macOS).
+#[tauri::command]
+pub fn is_running_from_temporary_location() -> bool {
+    crate::infrastructure::install_location::running_from_temporary_location()
+}
+
+/// Opens the Applications folder for the user to drag TieZ into, then quits:
+/// a copy still running here would take the next start's place (single
+/// instance) and keep running from the temporary path.
+#[tauri::command]
+pub fn open_applications_folder_and_quit(app: AppHandle) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg("/Applications").status();
+    }
+    crate::app::light_mode::request_app_exit(&app);
 }
 
 #[tauri::command]
@@ -1277,5 +1417,32 @@ pub fn open_macos_accessibility_settings() -> AppResult<()> {
     #[cfg(not(target_os = "macos"))]
     {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod source_app_path_tests {
+    use super::find_source_app_path_with_conn;
+    use rusqlite::Connection;
+
+    #[test]
+    fn finds_latest_recorded_path_for_app_name() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE clipboard_history (id INTEGER PRIMARY KEY, source_app TEXT, source_app_path TEXT);
+             INSERT INTO clipboard_history (source_app, source_app_path) VALUES
+               ('Google Chrome', '/Applications/Old Chrome.app'),
+               ('Google Chrome', '/Applications/Google Chrome.app'),
+               ('Google Chrome', NULL),
+               ('Notes', '  '),
+               ('chrome.exe', 'C:\\Chrome\\chrome.exe');",
+        )
+        .unwrap();
+
+        let find = |name: &str| find_source_app_path_with_conn(&conn, name).unwrap();
+        assert_eq!(find("Google Chrome").as_deref(), Some("/Applications/Google Chrome.app"));
+        assert_eq!(find("CHROME.EXE").as_deref(), Some("C:\\Chrome\\chrome.exe"));
+        assert_eq!(find("Notes"), None);
+        assert_eq!(find("Safari"), None);
     }
 }

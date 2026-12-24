@@ -536,6 +536,106 @@ impl SqliteClipboardRepository {
     ) -> Result<Vec<RawHistoryRow>, String> {
         let select = "SELECT id, content_type, content, html_content, source_app, sort_at, preview, is_pinned, tags, use_count, is_external, pinned_order, source_app_path, note, created_at, last_used_at, sort_at
              FROM clipboard_history";
+
+        // Fast indexed two-partition path for default list sorts (Manual / Activity):
+        // avoids `CASE WHEN` defeating `idx_clipboard_history_sort_order` (no temp B-tree)
+        // while remaining immune to any stale `pinned_order` on unpinned rows.
+        if since_timestamp.is_none()
+            && matches!(sort_mode, ClipboardSortMode::Manual | ClipboardSortMode::Activity)
+            && limit > 0
+            && offset >= 0
+        {
+            let mut mapped_rows = Vec::new();
+            let pinned_count: i32 = match content_type {
+                Some(ct) => conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM clipboard_history WHERE is_pinned = 1 AND content_type = ?1",
+                        params![ct],
+                        |row| row.get(0),
+                    )
+                    .map_err(|e| e.to_string())?,
+                None => conn
+                    .query_row(
+                        "SELECT COUNT(*) FROM clipboard_history WHERE is_pinned = 1",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .map_err(|e| e.to_string())?,
+            };
+
+            if offset < pinned_count {
+                let pinned_limit = limit.min(pinned_count - offset);
+                match content_type {
+                    Some(ct) => {
+                        let sql = format!(
+                            "{select} WHERE is_pinned = 1 AND content_type = ?1 ORDER BY pinned_order DESC, sort_at DESC, id DESC LIMIT ?2 OFFSET ?3"
+                        );
+                        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+                        let rows = stmt
+                            .query_map(
+                                params![ct, pinned_limit, offset],
+                                Self::parse_raw_history_row,
+                            )
+                            .map_err(|e| e.to_string())?;
+                        for row in rows {
+                            mapped_rows.push(row.map_err(|e| e.to_string())?);
+                        }
+                    }
+                    None => {
+                        let sql = format!(
+                            "{select} WHERE is_pinned = 1 ORDER BY pinned_order DESC, sort_at DESC, id DESC LIMIT ?1 OFFSET ?2"
+                        );
+                        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+                        let rows = stmt
+                            .query_map(params![pinned_limit, offset], Self::parse_raw_history_row)
+                            .map_err(|e| e.to_string())?;
+                        for row in rows {
+                            mapped_rows.push(row.map_err(|e| e.to_string())?);
+                        }
+                    }
+                }
+            }
+
+            let remaining = limit - mapped_rows.len() as i32;
+            if remaining > 0 {
+                let unpinned_offset = (offset - pinned_count).max(0);
+                match content_type {
+                    Some(ct) => {
+                        let sql = format!(
+                            "{select} WHERE is_pinned = 0 AND content_type = ?1 ORDER BY sort_at DESC, id DESC LIMIT ?2 OFFSET ?3"
+                        );
+                        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+                        let rows = stmt
+                            .query_map(
+                                params![ct, remaining, unpinned_offset],
+                                Self::parse_raw_history_row,
+                            )
+                            .map_err(|e| e.to_string())?;
+                        for row in rows {
+                            mapped_rows.push(row.map_err(|e| e.to_string())?);
+                        }
+                    }
+                    None => {
+                        let sql = format!(
+                            "{select} WHERE is_pinned = 0 ORDER BY sort_at DESC, id DESC LIMIT ?1 OFFSET ?2"
+                        );
+                        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+                        let rows = stmt
+                            .query_map(
+                                params![remaining, unpinned_offset],
+                                Self::parse_raw_history_row,
+                            )
+                            .map_err(|e| e.to_string())?;
+                        for row in rows {
+                            mapped_rows.push(row.map_err(|e| e.to_string())?);
+                        }
+                    }
+                }
+            }
+
+            return Ok(mapped_rows);
+        }
+
         let order = sort_mode.order_clause();
 
         let mut mapped_rows = Vec::new();

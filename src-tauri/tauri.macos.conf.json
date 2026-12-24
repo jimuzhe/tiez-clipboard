@@ -13,6 +13,21 @@
     "macOS": {
       "files": {
         "Library/LaunchAgents/com.tiez.autostart.plist": "macos/com.tiez.autostart.plist"
+      },
+      "dmg": {
+        "background": "macos/dmg-background.tiff",
+        "windowSize": {
+          "width": 660,
+          "height": 400
+        },
+        "appPosition": {
+          "x": 180,
+          "y": 150
+        },
+        "applicationFolderPosition": {
+          "x": 480,
+          "y": 150
+        }
       }
     }
   },

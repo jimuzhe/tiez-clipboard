@@ -13,7 +13,8 @@ import {
     supportsCustomBackground,
     supportsNativePalette,
     supportsSurfaceOpacity,
-    MACOS_THEME_ID
+    MACOS_THEME_ID,
+    WINDOWS_THEME_ID
 } from "../../../../shared/config/themes";
 import { isWindowsPlatform } from "../../../../shared/lib/platform";
 import type { Locale } from "../../../../shared/types";
@@ -59,6 +60,8 @@ interface AppearanceSettingsGroupProps {
     setCompactShowTime: (val: boolean) => void;
     splitViewEnabled: boolean;
     setSplitViewEnabled: (val: boolean) => void;
+    detailEnhancedPreview: boolean;
+    setDetailEnhancedPreview: (val: boolean) => void;
     clipboardItemFontSize: number;
     setClipboardItemFontSize: (val: number) => void;
     clipboardTagFontSize: number;
@@ -99,6 +102,8 @@ const AppearanceSettingsGroup = ({
     setCompactShowTime,
     splitViewEnabled,
     setSplitViewEnabled,
+    detailEnhancedPreview,
+    setDetailEnhancedPreview,
     clipboardItemFontSize,
     setClipboardItemFontSize,
     clipboardTagFontSize,
@@ -131,7 +136,7 @@ const AppearanceSettingsGroup = ({
     const showSurfaceOpacityControls = selectedInstalledTheme
         ? selectedInstalledTheme.supportsSurfaceOpacity
         : supportsSurfaceOpacity(theme) &&
-          (theme !== MACOS_THEME_ID || Boolean(customBackground));
+          (![MACOS_THEME_ID, WINDOWS_THEME_ID].includes(normalizeThemeId(theme)) || Boolean(customBackground));
 
     useEffect(() => {
         let disposed = false;
@@ -352,7 +357,6 @@ const AppearanceSettingsGroup = ({
                     <div className="setting-item">
                         <LabelWithHint
                             label={t('show_app_border')}
-                            hint={t('show_app_border_hint')}
                             hintKey="show_app_border"
                         />
                         <SettingSwitch
@@ -385,7 +389,6 @@ const AppearanceSettingsGroup = ({
                 <div className="setting-item">
                     <LabelWithHint
                         label={t('hide_unselected_item_actions')}
-                        hint={t('hide_unselected_item_actions_hint')}
                         hintKey="hide_unselected_item_actions"
                     />
                     <SettingSwitch
@@ -447,10 +450,28 @@ const AppearanceSettingsGroup = ({
                     />
                 </div>
 
+                {splitViewEnabled && (
+                    <div className="setting-item is-child">
+                        <LabelWithHint
+                            label={t('detail_enhanced_preview')}
+                            hint={t('detail_enhanced_preview_hint')}
+                            hintKey="detail_enhanced_preview"
+                        />
+                        <SettingSwitch
+                            aria-label={t('detail_enhanced_preview')}
+                            checked={detailEnhancedPreview}
+                            onChange={(e) => {
+                                const val = e.target.checked;
+                                setDetailEnhancedPreview(val);
+                                saveAppSetting('detail_enhanced_preview', String(val));
+                            }}
+                        />
+                    </div>
+                )}
+
                 <div className="setting-item">
                     <LabelWithHint
                         label={t('clipboard_item_font_size')}
-                        hint={t('clipboard_item_font_size_hint')}
                         hintKey="clipboard_item_font_size"
                     />
                     <SettingRange
@@ -471,7 +492,6 @@ const AppearanceSettingsGroup = ({
                 <div className="setting-item">
                     <LabelWithHint
                         label={t('clipboard_tag_font_size')}
-                        hint={t('clipboard_tag_font_size_hint')}
                         hintKey="clipboard_tag_font_size"
                     />
                     <SettingRange

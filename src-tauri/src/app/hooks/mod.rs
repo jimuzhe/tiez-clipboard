@@ -1,3 +1,5 @@
+pub mod wheel;
+
 use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Emitter, Manager};
 #[cfg(target_os = "windows")]
@@ -10,7 +12,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 #[cfg(target_os = "windows")]
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, KBDLLHOOKSTRUCT, MSLLHOOKSTRUCT, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
-    WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 use crate::app::window_manager::{hide_window_on_resign, toggle_window};
@@ -33,6 +35,16 @@ static MAIN_HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsiz
 pub fn remember_main_hwnd(window: &tauri::WebviewWindow) {
     if let Ok(hwnd) = window.hwnd() {
         MAIN_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
+    }
+}
+
+/// The user switched to `front`: the main window, raised over the previous
+/// app's panel, goes back to being a normal window behind it.
+#[cfg(target_os = "windows")]
+pub fn lower_main_window_behind(front: HWND) {
+    let main = HWND(MAIN_HWND.load(Ordering::Relaxed) as *mut _);
+    if !main.0.is_null() {
+        WindowExt::drop_topmost_behind(main, front);
     }
 }
 
@@ -62,12 +74,16 @@ fn quick_paste_index_from_vk(vk: u32) -> Option<usize> {
 fn quick_paste_modifier_from_settings() -> String {
     if let Some(handle) = GLOBAL_APP_HANDLE.get() {
         let settings = handle.state::<SettingsState>();
-        return settings
+        // Never block inside WH_KEYBOARD_LL: use try_lock so OS keyboard input
+        // cannot stall if another thread is updating settings.
+        let modifier = settings
             .quick_paste_modifier
-            .lock()
-            .unwrap()
-            .clone()
-            .to_ascii_lowercase();
+            .try_lock()
+            .ok()
+            .map(|guard| guard.to_ascii_lowercase());
+        if let Some(modifier) = modifier {
+            return modifier;
+        }
     }
 
     "disabled".to_string()
@@ -258,13 +274,6 @@ pub unsafe extern "system" fn keyboard_proc(
 
         // 4. Quick Paste by Modifier+Number
         {
-            let ctrl_down = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
-            let alt_down = (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0;
-            let shift_down = (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
-            let win_down = (GetAsyncKeyState(VK_LWIN.0 as i32) as u16 & 0x8000 != 0)
-                || (GetAsyncKeyState(VK_RWIN.0 as i32) as u16 & 0x8000 != 0);
-            let quick_paste_modifier = quick_paste_modifier_from_settings();
-
             if is_up
                 && matches!(
                     vk,
@@ -284,8 +293,14 @@ pub unsafe extern "system" fn keyboard_proc(
                     }
                 }
 
-                if is_down
-                    && quick_paste_modifier_active(
+                if is_down {
+                    let ctrl_down = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
+                    let alt_down = (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0;
+                    let shift_down = (GetAsyncKeyState(VK_SHIFT.0 as i32) as u16 & 0x8000) != 0;
+                    let win_down = (GetAsyncKeyState(VK_LWIN.0 as i32) as u16 & 0x8000 != 0)
+                        || (GetAsyncKeyState(VK_RWIN.0 as i32) as u16 & 0x8000 != 0);
+                    let quick_paste_modifier = quick_paste_modifier_from_settings();
+                    if quick_paste_modifier_active(
                         &quick_paste_modifier,
                         ctrl_down,
                         alt_down,
@@ -319,13 +334,20 @@ pub unsafe extern "system" fn keyboard_proc(
                     }
 
                     return LRESULT(1);
+                    }
                 }
             }
         }
 
         // 5. Global Navigation Keys (Up/Down, Enter, Delete, Esc)
         if NAVIGATION_ENABLED.load(Ordering::SeqCst) && !IS_RECORDING.load(Ordering::SeqCst) {
-            if IS_HIDDEN.load(Ordering::Relaxed) {
+            // Never take keys for a window that isn't on screen, whatever the
+            // flags say: a stale one left Esc dead in every app (#258).
+            let main_hwnd_raw = MAIN_HWND.load(Ordering::Relaxed);
+            if IS_HIDDEN.load(Ordering::Relaxed)
+                || (main_hwnd_raw != 0
+                    && !WindowExt::is_window_visible(HWND(main_hwnd_raw as *mut _)))
+            {
                 return CallNextHookEx(None, n_code, w_param, l_param);
             }
             let allow_navigation = if let Some(handle) = GLOBAL_APP_HANDLE.get() {
@@ -355,6 +377,10 @@ pub unsafe extern "system" fn keyboard_proc(
                 if needs_selection && !NAVIGATION_MODE_ACTIVE.load(Ordering::Relaxed) {
                     return CallNextHookEx(None, n_code, w_param, l_param);
                 }
+                // Only the page knows where the caret is in the search text.
+                if vk == 0x2E && SEARCH_FOCUSED.load(Ordering::SeqCst) {
+                    return CallNextHookEx(None, n_code, w_param, l_param);
+                }
                 let ctrl_down = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
                 let alt_down = (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0;
                 let win_down = (GetAsyncKeyState(VK_LWIN.0 as i32) as u16 & 0x8000 != 0)
@@ -364,6 +390,14 @@ pub unsafe extern "system" fn keyboard_proc(
 
                 if !ctrl_down && !alt_down && !win_down {
                     if let Some(handle) = GLOBAL_APP_HANDLE.get() {
+                        // The page closes its open menu; the window stays.
+                        // It can't wait for the key itself: the window
+                        // usually has no keyboard focus. Cleared here, so if
+                        // the page doesn't answer, the next Esc hides it.
+                        if is_escape && MENU_OPEN.swap(false, Ordering::SeqCst) {
+                            let _ = handle.emit("navigation-action", "close-menu");
+                            return LRESULT(1);
+                        }
                         let action = match vk {
                             0x26 => "up",
                             0x28 => "down",
@@ -404,6 +438,15 @@ pub unsafe extern "system" fn keyboard_proc(
 pub unsafe extern "system" fn mouse_proc(n_code: i32, w_param: WPARAM, l_param: LPARAM) -> LRESULT {
     if n_code >= 0 {
         let msg = w_param.0 as u32;
+        if msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL {
+            let main = HWND(MAIN_HWND.load(Ordering::Relaxed) as *mut _);
+            if !main.0.is_null()
+                && WindowExt::is_window_visible(main)
+                && wheel::forward_if_needed(main, msg, &*(l_param.0 as *const MSLLHOOKSTRUCT))
+            {
+                return LRESULT(1);
+            }
+        }
         if msg == WM_MBUTTONDOWN
             || msg == WM_LBUTTONDOWN
             || msg == WM_RBUTTONDOWN

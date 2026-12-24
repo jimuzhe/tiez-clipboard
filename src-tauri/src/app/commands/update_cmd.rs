@@ -60,19 +60,25 @@ pub async fn check_beta_update(
     use tauri::Manager;
     use tauri_plugin_updater::UpdaterExt;
 
-    let endpoint = webview
+    // Tried in order: the updater moves on when an address doesn't answer.
+    let endpoints = webview
         .config()
         .plugins
         .0
         .get("updater")
         .and_then(|updater| updater.get("endpoints"))
-        .and_then(|endpoints| endpoints.get(0))
-        .and_then(|endpoint| endpoint.as_str())
-        .ok_or_else(|| "no update endpoint configured".to_string())?;
-    let url = tauri::Url::parse(&beta_endpoint(endpoint)).map_err(|e| e.to_string())?;
+        .and_then(|endpoints| endpoints.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|endpoint| endpoint.as_str())
+        .map(|endpoint| tauri::Url::parse(&beta_endpoint(endpoint)).map_err(|e| e.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    if endpoints.is_empty() {
+        return Err("no update endpoint configured".to_string());
+    }
     let update = webview
         .updater_builder()
-        .endpoints(vec![url])
+        .endpoints(endpoints)
         .map_err(|e| e.to_string())?
         .header("Cache-Control", "no-cache")
         .map_err(|e| e.to_string())?
@@ -104,7 +110,7 @@ mod tests {
 
     #[test]
     fn beta_endpoint_switches_or_adds_the_channel() {
-        let base = "https://tiez.name666.top/api/v1/latest-version";
+        let base = "https://api.tiezapp.com/api/v1/latest-version";
         assert_eq!(
             beta_endpoint(&format!("{base}?target={{{{target}}}}&channel=stable")),
             format!("{base}?target={{{{target}}}}&channel=beta")

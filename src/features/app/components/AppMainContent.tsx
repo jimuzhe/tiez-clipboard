@@ -1,16 +1,18 @@
-import { memo, useCallback, type ComponentProps, type RefObject, type ReactNode } from "react";
+import { lazy, memo, Suspense, useCallback, type ComponentProps, type RefObject, type ReactNode } from "react";
 import { motion, Reorder, useDragControls } from "framer-motion";
 import type { DragControls } from "framer-motion";
 import { ArrowUp, Clipboard } from "lucide-react";
-import SettingsPanel from "../../settings/components/SettingsPanel";
+import type SettingsPanelType from "../../settings/components/SettingsPanel";
 import { VirtualClipboardList } from "../../clipboard/components/VirtualClipboardList";
-import FileTransferChatView from "../../file-transfer/components/FileTransferChatView";
-import TagManager from "../../tag/components/TagManager";
-import EmojiPanel from "../../emoji/components/EmojiPanel";
 import type { ClipboardEntry } from "../../../shared/types";
 import type { VirtualClipboardListHandle } from "../../clipboard/types";
 
-type SettingsPanelProps = ComponentProps<typeof SettingsPanel>;
+const SettingsPanel = lazy(() => import("../../settings/components/SettingsPanel"));
+const FileTransferChatView = lazy(() => import("../../file-transfer/components/FileTransferChatView"));
+const TagManager = lazy(() => import("../../tag/components/TagManager"));
+const EmojiPanel = lazy(() => import("../../emoji/components/EmojiPanel"));
+
+type SettingsPanelProps = ComponentProps<typeof SettingsPanelType>;
 type RenderItem = (
   item: ClipboardEntry,
   index: number,
@@ -174,12 +176,14 @@ const AppMainContent = ({
         animate={{ opacity: 1, x: 0 }}
         style={{ height: "100%", overflow: "hidden", boxSizing: "border-box", display: "flex", flexDirection: "column" }}
       >
-        <TagManager
-          t={t}
-          theme={theme}
-          privacyProtection={privacyProtection}
-          primaryPasteKeepsFormat={primaryPasteKeepsFormat}
-        />
+        <Suspense fallback={null}>
+          <TagManager
+            t={t}
+            theme={theme}
+            privacyProtection={privacyProtection}
+            primaryPasteKeepsFormat={primaryPasteKeepsFormat}
+          />
+        </Suspense>
       </motion.div>
     );
   }
@@ -191,15 +195,17 @@ const AppMainContent = ({
         animate={{ opacity: 1, x: 0 }}
         style={{ height: "100%", overflow: "hidden" }}
       >
-        <EmojiPanel
-          t={t}
-          language={settingsPanelProps.language}
-          favorites={emojiFavorites}
-          setFavorites={setEmojiFavorites}
-          activeTab={emojiPanelTab}
-          setActiveTab={setEmojiPanelTab}
-          saveSetting={saveSetting}
-        />
+        <Suspense fallback={null}>
+          <EmojiPanel
+            t={t}
+            language={settingsPanelProps.language}
+            favorites={emojiFavorites}
+            setFavorites={setEmojiFavorites}
+            activeTab={emojiPanelTab}
+            setActiveTab={setEmojiPanelTab}
+            saveSetting={saveSetting}
+          />
+        </Suspense>
       </motion.div>
     );
   }
@@ -212,20 +218,24 @@ const AppMainContent = ({
           animate={{ opacity: 1 }}
           style={{ height: "100%", overflow: "hidden" }}
         >
-          <FileTransferChatView
-            t={t}
-            localIp={localIp}
-            actualPort={actualPort}
-            accessToken={fileTransferAccessToken}
-            lanKey={fileTransferLanKey}
-          />
+          <Suspense fallback={null}>
+            <FileTransferChatView
+              t={t}
+              localIp={localIp}
+              actualPort={actualPort}
+              accessToken={fileTransferAccessToken}
+              lanKey={fileTransferLanKey}
+            />
+          </Suspense>
         </motion.div>
       );
     }
 
     return (
       <div className="settings-view">
-        <SettingsPanel {...settingsPanelProps} />
+        <Suspense fallback={null}>
+          <SettingsPanel {...settingsPanelProps} />
+        </Suspense>
       </div>
     );
   }

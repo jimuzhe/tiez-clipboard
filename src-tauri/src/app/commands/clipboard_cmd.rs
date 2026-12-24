@@ -1,10 +1,8 @@
-use crate::app_state::{AppDataDir, EncryptionQueueState, SessionHistory};
-use crate::database::{self, has_sensitive_tag, DbState};
+use crate::app_state::{AppDataDir, SessionHistory};
+use crate::database::{self, DbState};
 use crate::error::{AppError, AppResult};
 use crate::infrastructure::repository::clipboard_repo::ClipboardRepository;
 use crate::infrastructure::repository::tag_repo::TagRepository;
-use crate::services::encryption_queue::{EncryptionAction, EncryptionJob};
-use serde_json;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 fn truncate_chars_with_suffix(text: &str, max_chars: usize, suffix: &str) -> String {
@@ -115,36 +113,13 @@ pub fn update_tags(
         return Err(AppError::Validation("Item not found".to_string()));
     }
 
-    let old_sensitive = {
-        let conn = state.conn.lock().unwrap();
-        let tags_json: Option<String> = conn
-            .query_row(
-                "SELECT tags FROM clipboard_history WHERE id = ?",
-                [id],
-                |row| row.get(0),
-            )
-            .ok();
-        let prev_tags: Vec<String> = tags_json
-            .as_deref()
-            .and_then(|s| serde_json::from_str::<Vec<String>>(s).ok())
-            .unwrap_or_default();
-        has_sensitive_tag(&prev_tags)
-    };
-
-    let new_sensitive = has_sensitive_tag(&tags);
+    // `tag_repo.update_entry_tags` atomically updates tags AND encrypts/decrypts
+    // the entry inside one SQLite transaction, so no redundant second pass via
+    // `EncryptionQueue` is needed.
     state
         .tag_repo
         .update_entry_tags(id, tags)
         .map_err(AppError::from)?;
-    if old_sensitive != new_sensitive {
-        let queue = app_handle.state::<EncryptionQueueState>();
-        let action = if new_sensitive {
-            EncryptionAction::Encrypt
-        } else {
-            EncryptionAction::Decrypt
-        };
-        queue.0.enqueue(EncryptionJob { id, action });
-    }
     crate::services::cloud_sync::request_cloud_sync(app_handle);
     Ok(id)
 }

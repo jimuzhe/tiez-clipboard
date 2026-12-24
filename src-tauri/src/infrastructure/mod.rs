@@ -2,6 +2,7 @@ pub mod encryption;
 pub mod stable_hash;
 pub mod http_error;
 pub mod net_interfaces;
+pub mod install_location;
 #[cfg(target_os = "macos")]
 pub mod macos_api;
 pub mod repository;

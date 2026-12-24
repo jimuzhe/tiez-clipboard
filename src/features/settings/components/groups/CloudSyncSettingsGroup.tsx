@@ -155,7 +155,6 @@ const CloudSyncSettingsGroup = ({
                     <div className="setting-item">
                         <LabelWithHint
                             label={t("cloud_sync_enable")}
-                            hint={t("cloud_sync_enable_hint")}
                             hintKey="cloud_sync_enable"
                         />
                         <SettingSwitch
@@ -272,7 +271,6 @@ const CloudSyncSettingsGroup = ({
                     <div className="setting-item">
                         <LabelWithHint
                             label={t("cloud_sync_webdav_base_path")}
-                            hint={t("cloud_sync_webdav_base_path_hint")}
                             hintKey="cloud_sync_webdav_base_path"
                         />
                         <input
@@ -311,7 +309,7 @@ const CloudSyncSettingsGroup = ({
                     })()}
 
                     <h4 className="settings-section-title">{t("cloud_sync_content_scope")}</h4>
-                    <p className="settings-section-desc">{t("cloud_sync_content_scope_hint")}</p>
+                    <p className="settings-section-desc">{t("cloud_sync_preferences_desc")}</p>
                     <div className="setting-item">
                         <LabelWithHint
                             label={t("cloud_sync_sync_text")}
@@ -326,7 +324,6 @@ const CloudSyncSettingsGroup = ({
                     <div className="setting-item">
                         <LabelWithHint
                             label={t("cloud_sync_sync_image")}
-                            hint={t("cloud_sync_sync_image_hint")}
                             hintKey="cloud_sync_sync_image"
                         />
                         <SettingSwitch
@@ -348,7 +345,6 @@ const CloudSyncSettingsGroup = ({
                     <div className="setting-item">
                         <LabelWithHint
                             label={t("cloud_sync_sync_emoji")}
-                            hint={t("cloud_sync_sync_emoji_hint")}
                             hintKey="cloud_sync_sync_emoji"
                         />
                         <SettingSwitch

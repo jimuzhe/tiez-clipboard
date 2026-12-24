@@ -1,8 +1,9 @@
-/* Mica Theme */
+/* 系统 theme on Windows (id "mica"): a solid window, no system material or
+   blur, so it costs nothing to composite. Glass is the 磨砂 theme. */
 :root.theme-mica,
 body.theme-mica {
   background-color: transparent;
-  --bg-window: rgba(248, 248, 248, calc(0.94 * var(--surface-opacity-scale)));
+  --bg-window: rgba(248, 248, 248, clamp(0, var(--surface-opacity-scale), 1));
   --bg-content: transparent;
   --bg-toolbar: transparent;
   --bg-panel: rgba(255, 255, 255, 0.62);
@@ -26,13 +27,11 @@ body.theme-mica {
   --shadow-lg: 0 20px 48px rgba(15, 23, 42, 0.12);
   --shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.52);
 
-  --shell-background: rgba(248, 248, 248, calc(0.94 * var(--surface-opacity-scale)));
+  --shell-background: rgba(248, 248, 248, clamp(0, var(--surface-opacity-scale), 1));
   --shell-border: 1px solid rgba(0, 0, 0, 0.08);
   --shell-shadow: 0 12px 30px rgba(0, 0, 0, 0.1);
   --shell-radius: 8px;
-  /* Mica = matte/frosted: near-opaque with only a light blur, vs Acrylic's
-     deep see-through glass. */
-  --shell-backdrop-filter: blur(6px) saturate(108%);
+  --shell-backdrop-filter: none;
 
   --toolbar-border: 1px solid rgba(128, 128, 128, 0.15);
 
@@ -61,7 +60,7 @@ body.theme-mica {
   --menu-background: rgba(255, 255, 255, 0.94);
   --popover-backdrop-filter: blur(24px) saturate(160%);
 
-  --card-border: 1px solid rgba(0, 0, 0, 0.1);
+  --card-border: 1px solid var(--line-soft);
   --card-radius: 8px;
   --card-shadow: none;
   --card-hover-shadow: none;
@@ -72,7 +71,9 @@ body.theme-mica {
   --card-selected-shadow: none;
   --card-selected-outline: 2px solid var(--card-selected-border-color);
 
-  --layout-item-background: rgba(255, 255, 255, 0.72);
+  /* Rows sit on the system Mica: a light wash, not a white sheet, so the
+     backdrop still reads through (Fluent's card fill is about half white). */
+  --layout-item-background: var(--bg-panel);
   --layout-item-margin-bottom: 6px;
 
   --panel-border: 1px solid rgba(0, 0, 0, 0.08);
@@ -160,7 +161,7 @@ body.theme-mica #root > * {
 @media (prefers-color-scheme: dark) {
   :root.theme-mica:not(.light-mode),
   body.theme-mica:not(.light-mode) {
-    --bg-window: rgba(24, 24, 24, calc(0.88 * var(--surface-opacity-scale)));
+    --bg-window: rgba(24, 24, 24, clamp(0, var(--surface-opacity-scale), 1));
     --bg-panel: rgba(36, 36, 36, 0.66);
     --bg-input: rgba(255, 255, 255, 0.12);
     --bg-element: rgba(45, 45, 45, 0.65);
@@ -178,17 +179,17 @@ body.theme-mica #root > * {
     --shadow-lg: 0 22px 44px rgba(0, 0, 0, 0.28);
     --shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 
-    --shell-background: rgba(24, 24, 24, calc(0.88 * var(--surface-opacity-scale)));
+    --shell-background: rgba(24, 24, 24, clamp(0, var(--surface-opacity-scale), 1));
     --shell-border: 1px solid rgba(255, 255, 255, 0.08);
     --shell-shadow: 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
-    --shell-backdrop-filter: blur(7px) saturate(110%);
+    --shell-backdrop-filter: none;
     --toolbar-border: 1px solid rgba(255, 255, 255, 0.08);
     --panel-border: 1px solid rgba(255, 255, 255, 0.08);
     --panel-divider-color: rgba(255, 255, 255, 0.08);
     --menu-border: 1px solid rgba(255, 255, 255, 0.08);
     --input-border: 1px solid rgba(255, 255, 255, 0.12);
     --button-border: 1px solid rgba(255, 255, 255, 0.12);
-    --card-border: 1px solid rgba(255, 255, 255, 0.1);
+    --card-border: 1px solid var(--line-soft);
     --card-hover-border-color: rgba(255, 255, 255, 0.18);
     --card-selected-background: rgba(255, 255, 255, 0.07);
     --card-selected-border-color: var(--accent-color);
@@ -196,7 +197,7 @@ body.theme-mica #root > * {
     --data-panel-border: 1px solid rgba(255, 255, 255, 0.12);
     --data-panel-hover-background: rgba(255, 255, 255, 0.06);
     --segment-active-background: rgba(255, 255, 255, 0.12);
-    --layout-item-background: rgba(255, 255, 255, 0.05);
+    --layout-item-background: var(--bg-panel);
     --scrollbar-thumb-color: rgba(255, 255, 255, 0.28);
     --scrollbar-thumb-hover-color: rgba(0, 120, 212, 0.72);
   }
@@ -209,7 +210,7 @@ body.theme-mica #root > * {
 
 :root.dark-mode.theme-mica,
 body.dark-mode.theme-mica {
-  --bg-window: rgba(24, 24, 24, calc(0.88 * var(--surface-opacity-scale)));
+  --bg-window: rgba(24, 24, 24, clamp(0, var(--surface-opacity-scale), 1));
   --bg-panel: rgba(36, 36, 36, 0.66);
   --bg-input: rgba(255, 255, 255, 0.12);
   --bg-element: rgba(45, 45, 45, 0.65);
@@ -227,17 +228,17 @@ body.dark-mode.theme-mica {
   --shadow-lg: 0 22px 44px rgba(0, 0, 0, 0.28);
   --shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 
-  --shell-background: rgba(24, 24, 24, calc(0.88 * var(--surface-opacity-scale)));
+  --shell-background: rgba(24, 24, 24, clamp(0, var(--surface-opacity-scale), 1));
   --shell-border: 1px solid rgba(255, 255, 255, 0.08);
   --shell-shadow: 0 0 0 1px rgba(255, 255, 255, 0.04) inset;
-  --shell-backdrop-filter: blur(7px) saturate(110%);
+  --shell-backdrop-filter: none;
   --toolbar-border: 1px solid rgba(255, 255, 255, 0.08);
   --panel-border: 1px solid rgba(255, 255, 255, 0.08);
   --panel-divider-color: rgba(255, 255, 255, 0.08);
   --menu-border: 1px solid rgba(255, 255, 255, 0.08);
   --input-border: 1px solid rgba(255, 255, 255, 0.12);
   --button-border: 1px solid rgba(255, 255, 255, 0.12);
-  --card-border: 1px solid rgba(255, 255, 255, 0.1);
+  --card-border: 1px solid var(--line-soft);
   --card-hover-border-color: rgba(255, 255, 255, 0.18);
   --card-selected-background: rgba(255, 255, 255, 0.07);
   --card-selected-border-color: var(--accent-color);
@@ -245,7 +246,7 @@ body.dark-mode.theme-mica {
   --data-panel-border: 1px solid rgba(255, 255, 255, 0.12);
   --data-panel-hover-background: rgba(255, 255, 255, 0.06);
   --segment-active-background: rgba(255, 255, 255, 0.12);
-  --layout-item-background: rgba(255, 255, 255, 0.05);
+  --layout-item-background: var(--bg-panel);
   --scrollbar-thumb-color: rgba(255, 255, 255, 0.28);
   --scrollbar-thumb-hover-color: rgba(0, 120, 212, 0.72);
 

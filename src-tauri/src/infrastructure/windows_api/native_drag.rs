@@ -115,6 +115,9 @@ unsafe fn text_data_object(text: &str, html: Option<&str>) -> windows::core::Res
 unsafe fn set_drag_image(object: &IDataObject, png: &[u8], grab: POINT) -> Result<(), String> {
     let image = image::load_from_memory(png).map_err(|e| e.to_string())?.to_rgba8();
     let (width, height) = (image.width() as i32, image.height() as i32);
+    if width <= 0 || height <= 0 {
+        return Err("Drag preview image is empty".to_string());
+    }
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -129,15 +132,24 @@ unsafe fn set_drag_image(object: &IDataObject, png: &[u8], grab: POINT) -> Resul
     };
     let mut bits = std::ptr::null_mut();
     let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0).map_err(|e| e.to_string())?;
+    if bits.is_null() {
+        let _ = DeleteObject(bitmap.into());
+        return Err("CreateDIBSection returned null pixel buffer".to_string());
+    }
     // Premultiplied BGRA, as the shell blends it.
-    let target = std::slice::from_raw_parts_mut(bits as *mut u8, (width * height * 4) as usize);
+    let target = std::slice::from_raw_parts_mut(bits as *mut u8, (width as usize) * (height as usize) * 4);
     for (dst, src) in target.chunks_exact_mut(4).zip(image.pixels()) {
         let [r, g, b, a] = src.0;
         let premultiply = |c: u8| ((c as u16 * a as u16 + 127) / 255) as u8;
         dst.copy_from_slice(&[premultiply(b), premultiply(g), premultiply(r), a]);
     }
-    let helper: IDragSourceHelper =
-        CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER).map_err(|e| e.to_string())?;
+    let helper: IDragSourceHelper = match CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER) {
+        Ok(h) => h,
+        Err(e) => {
+            let _ = DeleteObject(bitmap.into());
+            return Err(e.to_string());
+        }
+    };
     let drag_image = SHDRAGIMAGE {
         sizeDragImage: SIZE { cx: width, cy: height },
         ptOffset: grab,
