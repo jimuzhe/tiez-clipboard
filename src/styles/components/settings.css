@@ -1433,7 +1433,7 @@
   flex-direction: column;
   gap: 4px;
   border: 1px solid rgba(var(--accent-color-rgb), 0.12);
-  border-radius: var(--button-radius);
+  border-radius: var(--button-box-radius);
   background: var(--bg-panel);
   box-shadow: var(--button-shadow);
 }

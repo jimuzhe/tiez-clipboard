@@ -245,7 +245,7 @@ body:has(.modal-overlay) #root {
   min-height: 120px;
   padding: 10px 12px;
   border: 1px solid rgba(var(--accent-color-rgb), 0.12);
-  border-radius: var(--button-radius);
+  border-radius: var(--button-box-radius);
   background: var(--bg-input);
   color: var(--text-primary);
   resize: vertical;
@@ -901,7 +901,7 @@ body:has(.modal-overlay) #root {
   color: var(--text-primary);
   background: var(--bg-input);
   border: var(--panel-border);
-  border-radius: var(--button-radius);
+  border-radius: var(--button-box-radius);
   font-family: var(--font-mono);
   font-size: var(--font-size-2xs);
 }
@@ -1048,7 +1048,7 @@ body:has(.modal-overlay) #root {
   padding: 10px 6px;
   background: var(--bg-input);
   border: var(--panel-border);
-  border-radius: var(--button-radius);
+  border-radius: var(--button-box-radius);
 }
 
 .clipboard-import-result-grid strong {

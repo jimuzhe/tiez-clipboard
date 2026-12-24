@@ -559,15 +559,21 @@ test('详情栏 AI 菜单：Esc 只关菜单，窗口不隐藏', async ({ app, s
 test('紧凑模式的更多菜单：Esc 只关菜单，窗口不隐藏', async ({ app, screen, browser }) => {
   await browser.setViewport({ width: 420, height: 700 });
   await app.open('/?compact=1');
-  const box = () =>
-    browser.evaluate(() => {
-      const r = document.querySelector('.history-item.compact')?.getBoundingClientRect();
-      return r ? { x: r.left + 60, y: r.top + r.height / 2 } : null;
-    });
-  await expect.poll(box).not.toBeNull();
-  const at = (await box())!;
-  await browser.mouse.move(at.x, at.y);
-  await screen.getByRole('button', '更多操作').first().tap();
+  const box = (selector: string) =>
+    browser.evaluate((s: string) => {
+      const r = document.querySelector(s)?.getBoundingClientRect();
+      return r && r.width > 0 ? { x: r.left, y: r.top, width: r.width, height: r.height } : null;
+    }, selector);
+  await expect.poll(() => box('.history-item.compact')).not.toBeNull();
+  const row = (await box('.history-item.compact'))!;
+  await browser.mouse.move(row.x + 60, row.y + row.height / 2);
+  // A plain mouse click: tap() may first scroll the page by a pixel, and the
+  // menu closes on any scroll.
+  await expect.poll(() => box('.compact-more-btn')).not.toBeNull();
+  const button = (await box('.compact-more-btn'))!;
+  await browser.mouse.move(button.x + button.width / 2, button.y + button.height / 2);
+  await browser.mouse.down();
+  await browser.mouse.up();
   const menu = screen.getByRole('menu', '更多操作');
   await expect(menu).toBeVisible();
   await expect.poll(() => menuOpenForBackend(browser)).toBe(true);
@@ -857,6 +863,40 @@ test('搜索框标签：每个主题的浅色和深色下，标签列表都不�
     return parts.length === 4 ? Number(parts[3]) : parts.length === 3 ? 1 : 0;
   };
   expect(fills.filter((f) => alpha(f.slice(f.indexOf('rgb'))) < 0.9)).toEqual([]);
+});
+
+// The sticky note theme's buttons are full pills. A box of several lines that
+// takes the button radius turns into an oval and its content spills out.
+test('标签编辑框和标签菜单：每个主题的浅色和深色下，圆角都不超过 12px', async ({ app, browser }) => {
+  const click = (selector: string) =>
+    browser.evaluate((s: string) => {
+      const button = document.querySelector<HTMLElement>(s);
+      button?.click();
+      return button !== null;
+    }, selector);
+  const radius = (selector: string) =>
+    browser.evaluate((s: string) => {
+      const box = document.querySelector(s);
+      return box ? parseFloat(getComputedStyle(box).borderTopLeftRadius) : null;
+    }, selector);
+  const tooRound: string[] = [];
+  for (const theme of THEME_IDS) {
+    for (const mode of ['light', 'dark']) {
+      await app.open(`/?set=app.theme:${theme},app.color_mode:${mode}`);
+      const check = async (selector: string) => {
+        await expect.poll(() => radius(selector)).not.toBeNull();
+        const value = (await radius(selector))!;
+        if (value > 12) tooRound.push(`${theme} ${mode} ${selector} ${value}px`);
+      };
+      await expect.poll(() => click('.detail-actions button[aria-label="编辑标签"]')).toBe(true);
+      await check('.detail-tag-editor');
+      await check('.detail-tag-input-row .tag-input');
+      await expect.poll(() => click('button[title="标签管理"]')).toBe(true);
+      await expect.poll(() => click('.tag-target-action-btn')).toBe(true);
+      await check('.tag-manager-action-menu');
+    }
+  }
+  expect(tooRound).toEqual([]);
 });
 
 // Only a press and release on the same record pastes it.

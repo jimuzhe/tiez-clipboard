@@ -70,6 +70,10 @@ Components use tokens: `--radius-2xs` (2) `--radius-xs` (4) `--radius-sm` (6)
 offset a token: `calc(var(--card-radius) - 4px)`. `0`, `50%` and `inherit`
 are fine.
 
+`--button-radius` can be a full pill (Sticky Note), so it is only for one-line
+controls. Text areas, menus and boxes that hold several lines use
+`--button-box-radius`, the same value capped at 12px.
+
 ### Motion
 
 | Token | Value | For |

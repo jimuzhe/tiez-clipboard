@@ -195,6 +195,7 @@
 
   --button-border: 1px solid var(--line-soft);
   --button-radius: 12px;
+  --button-box-radius: min(var(--button-radius), var(--radius-lg));
   --button-shadow: var(--shadow-xs);
   --button-hover-border-color: var(--line-strong);
   --button-hover-shadow: var(--shadow-sm);
@@ -444,6 +445,7 @@ body {
   --toast-radius: var(--menu-radius);
   --modal-radius: calc(var(--panel-radius) * 1.5);
   --dialog-button-radius: var(--button-radius);
+  --button-box-radius: min(var(--button-radius), var(--radius-lg));
   --border-color: var(--line-soft);
 
   /* Two-pane pages (settings, copy rules, tag manager) share one sidebar. */
