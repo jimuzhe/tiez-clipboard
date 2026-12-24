@@ -71,6 +71,13 @@ jobs:
       - name: check update signature
         run: node scripts/check-updater-signature.mjs
 
+      - name: upgrade a real 0.3.3 to this installer
+        shell: powershell
+        timeout-minutes: 8
+        run: |
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          ./scripts/test-windows-upgrade.ps1 -NewSetup "src-tauri/target/release/bundle/nsis/TieZ_${version}_x64-setup.exe" -Version $version
+
       - name: build portable bundle
         shell: powershell
         run: npm run build:portable

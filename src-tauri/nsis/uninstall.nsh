@@ -1,5 +1,21 @@
 !include "LogicLib.nsh"
 
+; The "already installed" page preselects "uninstall first". Uninstallers up to
+; 0.3.3 remove the whole install folder a few seconds after they finish, which
+; can hit the version being installed. Preselect installing over it instead.
+; For the same version the second choice means "uninstall", so leave that alone.
+!define MUI_CUSTOMFUNCTION_GUIINIT TiezInstallOverByDefault
+!macro TIEZ_INSTALL_OVER_BY_DEFAULT
+  Function TiezInstallOverByDefault
+    Push $0
+    ReadRegStr $0 HKCU "${UNINSTKEY}" "DisplayVersion"
+    ${If} $0 != "${VERSION}"
+      StrCpy $ReinstallPageCheck 2
+    ${EndIf}
+    Pop $0
+  FunctionEnd
+!macroend
+
 !macro NSIS_HOOK_PREUNINSTALL
   DetailPrint "Stopping TieZ before uninstall..."
 
