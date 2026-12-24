@@ -27,24 +27,78 @@ function Wait-Until($seconds, $message, [scriptblock]$test) {
 function Installed-Version { (Get-ItemProperty $uninstallKey -ErrorAction SilentlyContinue).DisplayVersion }
 function Stop-TieZ { Get-Process tiez-app -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1 }
 
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-$ui = [System.Windows.Automation.AutomationElement]
-$scope = [System.Windows.Automation.TreeScope]
-$controls = [System.Windows.Automation.ControlType]
-function Find-All($root, $type) {
-    $root.FindAll($scope::Descendants, (New-Object System.Windows.Automation.PropertyCondition($ui::ControlTypeProperty, $type)))
+# Plain Win32 calls: UI Automation reports the buttons of these installers as
+# unnamed panes on the CI machines.
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public class SetupControl {
+    public IntPtr Handle; public string Class; public string Text; public int Kind;
 }
-function Find-Windows($process) {
-    $ui::RootElement.FindAll($scope::Children, (New-Object System.Windows.Automation.PropertyCondition($ui::ProcessIdProperty, $process.Id)))
+public static class SetupUi {
+    delegate bool EnumProc(IntPtr window, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr data);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc callback, IntPtr data);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr window);
+    [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr window);
+    [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr window);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder text, int size);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] static extern int GetWindowLong(IntPtr window, int index);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode)]
+    static extern IntPtr ReadText(IntPtr window, uint message, IntPtr size, StringBuilder text, uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
+    static extern IntPtr Ask(IntPtr window, uint message, IntPtr w, IntPtr l, uint flags, uint timeout, out IntPtr result);
+    [DllImport("user32.dll", EntryPoint = "PostMessageW")] static extern bool Post(IntPtr window, uint message, IntPtr w, IntPtr l);
+
+    public static string Text(IntPtr window) {
+        StringBuilder text = new StringBuilder(512); IntPtr result;
+        ReadText(window, 0x000D, new IntPtr(512), text, 2, 2000, out result); // WM_GETTEXT
+        return text.ToString();
+    }
+    // A window behind a message box is disabled, so it is left out.
+    public static IntPtr[] Windows(int processId) {
+        List<IntPtr> found = new List<IntPtr>();
+        EnumWindows(delegate(IntPtr window, IntPtr data) {
+            uint owner; GetWindowThreadProcessId(window, out owner);
+            if (owner == processId && IsWindowVisible(window) && IsWindowEnabled(window)) found.Add(window);
+            return true;
+        }, IntPtr.Zero);
+        return found.ToArray();
+    }
+    public static SetupControl[] Controls(IntPtr window) {
+        List<SetupControl> found = new List<SetupControl>();
+        EnumChildWindows(window, delegate(IntPtr child, IntPtr data) {
+            if (!IsWindowVisible(child)) return true;
+            StringBuilder name = new StringBuilder(64); GetClassName(child, name, 64);
+            SetupControl control = new SetupControl();
+            control.Handle = child; control.Class = name.ToString(); control.Text = Text(child);
+            control.Kind = GetWindowLong(child, -16) & 0xF; // button type
+            found.Add(control);
+            return true;
+        }, IntPtr.Zero);
+        return found.ToArray();
+    }
+    public static bool Enabled(IntPtr window) { return IsWindowEnabled(window); }
+    public static bool Checked(IntPtr button) {
+        IntPtr result; Ask(button, 0x00F0, IntPtr.Zero, IntPtr.Zero, 2, 2000, out result); // BM_GETCHECK
+        return result == new IntPtr(1);
+    }
+    // What the dialog receives when the button is clicked; works without focus.
+    public static void Click(IntPtr button) {
+        Post(GetParent(button), 0x0111, new IntPtr(GetDlgCtrlID(button) & 0xFFFF), button); // WM_COMMAND
+    }
 }
+'@
 # Never use Start-Process -Wait here: it also waits for everything the installer
 # starts, such as TieZ itself, which keeps running.
 function Fail-Open($process, $message) {
-    foreach ($window in (Find-Windows $process)) {
-        Write-Host "     window: $($window.Current.Name)"
-        foreach ($item in $window.FindAll($scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
-            Write-Host "       $($item.Current.ControlType.ProgrammaticName): $($item.Current.Name)"
-        }
+    foreach ($window in [SetupUi]::Windows($process.Id)) {
+        Write-Host "     window: $([SetupUi]::Text($window))"
+        foreach ($item in [SetupUi]::Controls($window)) { Write-Host "       $($item.Class): $($item.Text)" }
     }
     throw "FAILED: $message"
 }
@@ -57,28 +111,22 @@ function Click-Through($path) {
     while (-not $setup.HasExited) {
         if ((Get-Date) -gt $end) { Fail-Open $setup 'the installer did not finish' }
         Start-Sleep -Milliseconds 700
-        try {
-            foreach ($window in (Find-Windows $setup)) {
-                $radios = @(Find-All $window $controls::RadioButton)
-                if ($radios.Count -eq 2 -and $null -eq $selected) {
-                    $selected = @($radios | ForEach-Object {
-                        $isSelected = $_.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Current.IsSelected
-                        Write-Host "     choice: $($_.Current.Name) = $isSelected"
-                        $isSelected
-                    })
-                }
-                $next = @(Find-All $window $controls::Button) |
-                    Where-Object { $_.Current.IsEnabled -and $_.Current.Name -match '^(OK|Next|Install|Finish)\b' } |
-                    Select-Object -First 1
-                if ($next) {
-                    Write-Host "     click: $($next.Current.Name)"
-                    $next.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-                    break
-                }
+        foreach ($window in [SetupUi]::Windows($setup.Id)) {
+            $buttons = @([SetupUi]::Controls($window) | Where-Object { $_.Class -eq 'Button' })
+            # 4 and 9 are the two kinds of radio button.
+            $radios = @($buttons | Where-Object { $_.Kind -eq 4 -or $_.Kind -eq 9 })
+            if ($radios.Count -eq 2 -and $null -eq $selected) {
+                $selected = @($radios | ForEach-Object { [SetupUi]::Checked($_.Handle) })
+                0..1 | ForEach-Object { Write-Host "     choice: $($radios[$_].Text) = $($selected[$_])" }
             }
-        } catch {
-            # The page changed while it was being read; look again.
-            Write-Host "     retry: $($_.Exception.Message)"
+            $next = $buttons |
+                Where-Object { $_.Kind -le 1 -and [SetupUi]::Enabled($_.Handle) -and ($_.Text -replace '&') -match '^(OK|Next|Install|Finish)\b' } |
+                Select-Object -First 1
+            if ($next) {
+                Write-Host "     click: $($next.Text)"
+                [SetupUi]::Click($next.Handle)
+                break
+            }
         }
     }
     , $selected
