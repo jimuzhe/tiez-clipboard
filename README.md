@@ -102,7 +102,7 @@ Switch to the TieZ keyboard in any text field and tap to insert what you copied 
 | Feature | What it does |
 | :--- | :--- |
 | **Pin to desktop** | Keep an image on your desktop; scroll to zoom, <kbd>Shift</kbd> + scroll to change opacity |
-| **Keep formatting** | Click to paste with formatting, right-click to paste plain text |
+| **Keep formatting** | Turn it on in settings, then click to paste with formatting or right-click for plain text |
 | **Hide sensitive content** | Mask phone numbers, ID numbers, emails, and keys in previews, with your own rules if you like |
 | **Per-app rules** | Ignore an app, or clean up what you copy from it |
 | **AI assistant** | Translate, answer, and draft replies with your own API key or a local Ollama |
