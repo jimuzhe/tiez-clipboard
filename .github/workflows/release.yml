@@ -16,8 +16,11 @@ jobs:
         include:
           - platform: macos-15-intel
             display_name: Intel
-          - platform: macos-15
+            target: x86_64-apple-darwin
+          # Cross-compiled: the Apple silicon runners can be unavailable for hours.
+          - platform: macos-15-intel
             display_name: Apple Silicon
+            target: aarch64-apple-darwin
 
     runs-on: ${{ matrix.platform }}
     env:
@@ -40,6 +43,7 @@ jobs:
         uses: dtolnay/rust-toolchain@v1
         with:
           toolchain: stable
+          targets: ${{ matrix.target }}
 
       - name: install dependencies (ubuntu only)
         if: matrix.platform == 'ubuntu-22.04'
@@ -123,6 +127,7 @@ jobs:
           releaseBody: 'See the assets to download and install this version.'
           releaseDraft: true
           prerelease: false
+          args: --target ${{ matrix.target }}
 
       - name: check update signature
         run: node scripts/check-updater-signature.mjs

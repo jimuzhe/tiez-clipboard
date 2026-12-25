@@ -20,6 +20,11 @@
         "compression": "lzma",
         "installerHooks": "nsis/uninstall.nsh",
         "languages": ["English", "SimpChinese", "TradChinese"],
+        "customLanguageFiles": {
+          "English": "nsis/languages/English.nsh",
+          "SimpChinese": "nsis/languages/SimpChinese.nsh",
+          "TradChinese": "nsis/languages/TradChinese.nsh"
+        },
         "displayLanguageSelector": true,
         "startMenuFolder": "TieZ"
       }
