@@ -387,6 +387,38 @@ pub fn delete_clipboard_entry(
     Ok(())
 }
 
+/// Delete the confirmed records in one transaction and notify listeners once.
+#[tauri::command(async)]
+pub fn delete_tag_entries(
+    app_handle: AppHandle,
+    state: State<'_, DbState>,
+    session: State<'_, SessionHistory>,
+    app_data: State<'_, AppDataDir>,
+    tag: String,
+    ids: Vec<i64>,
+) -> AppResult<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let data_dir = app_data
+        .0
+        .lock()
+        .map_err(|e| AppError::Internal(e.to_string()))?
+        .clone();
+    state.repo.delete_tag_entries(&tag, &ids, Some(&data_dir))?;
+    let deleted: HashSet<_> = ids.into_iter().collect();
+    session
+        .inner()
+        .0
+        .lock()
+        .unwrap()
+        .retain(|item| !deleted.contains(&item.id));
+    crate::services::clipboard::sweep_session_files(&app_handle);
+    let _ = app_handle.emit("clipboard-changed", ());
+    crate::services::cloud_sync::request_cloud_sync(app_handle);
+    Ok(())
+}
+
 // async: clearing a large history takes seconds.
 #[tauri::command(async)]
 pub fn clear_clipboard_history(
