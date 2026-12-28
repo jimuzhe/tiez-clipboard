@@ -8,6 +8,7 @@ export type AiProviderId =
   | "zhipu"
   | "moonshot"
   | "openrouter"
+  | "trustedrouter"
   | "ollama"
   | "custom";
 
@@ -42,6 +43,7 @@ export const AI_PROVIDERS: AiProviderPreset[] = [
   { id: "moonshot", label: "Kimi (Moonshot)", baseUrl: "https://api.moonshot.cn/v1", modelPlaceholder: "kimi-k2-thinking", thinking: "model", showsReasoning: true },
   { id: "siliconflow", label: "硅基流动 SiliconFlow", baseUrl: "https://api.siliconflow.cn/v1", modelPlaceholder: "Qwen/Qwen3-8B", thinking: "budget", showsReasoning: true },
   { id: "openrouter", label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", modelPlaceholder: "openai/gpt-5-mini", thinking: "budget", showsReasoning: true },
+  { id: "trustedrouter", label: "TrustedRouter", baseUrl: "https://api.trustedrouter.com/v1", modelPlaceholder: "openai/gpt-6-luna", thinking: "effort", showsReasoning: true },
   { id: "ollama", label: "Ollama", baseUrl: "http://localhost:11434/v1", modelPlaceholder: "qwen3:8b", thinking: "effort", showsReasoning: true },
   { id: "custom", label: "", baseUrl: "", modelPlaceholder: "model-name", thinking: "budget", showsReasoning: true }
 ];
@@ -57,6 +59,7 @@ const HOST_HINTS: [string, AiProviderId][] = [
   ["z.ai", "zhipu"],
   ["moonshot", "moonshot"],
   ["openrouter.ai", "openrouter"],
+  ["trustedrouter.com", "trustedrouter"],
   [":11434", "ollama"]
 ];
 
