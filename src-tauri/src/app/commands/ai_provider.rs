@@ -14,8 +14,8 @@ enum Thinking {
     /// OpenAI reasoning models: `reasoning_effort`, `max_completion_tokens`,
     /// and no sampling parameters.
     OpenAiEffort,
-    /// Ollama's OpenAI-compatible endpoint accepts `reasoning_effort` but keeps
-    /// the classic sampling parameters.
+    /// Ollama's OpenAI-compatible endpoint and TrustedRouter accept
+    /// `reasoning_effort` but keep the classic sampling parameters.
     Effort,
     DeepSeek,
     Zhipu,
@@ -49,7 +49,7 @@ impl Provider {
             "zhipu" => (Protocol::OpenAi, Thinking::Zhipu),
             "openrouter" => (Protocol::OpenAi, Thinking::OpenRouter),
             "moonshot" => (Protocol::OpenAi, Thinking::ModelChosen),
-            "ollama" => (Protocol::OpenAi, Thinking::Effort),
+            "ollama" | "trustedrouter" => (Protocol::OpenAi, Thinking::Effort),
             // qwen, siliconflow and custom endpoints keep the original request shape.
             _ => (Protocol::OpenAi, Thinking::EnableFlag),
         };
@@ -115,7 +115,7 @@ pub fn infer_provider_id(base_url: &str) -> &'static str {
             host.contains(needle)
         }
     };
-    const HOSTS: [(&str, &str); 11] = [
+    const HOSTS: [(&str, &str); 12] = [
         ("api.openai.com", "openai"),
         ("api.anthropic.com", "anthropic"),
         ("generativelanguage.googleapis.com", "gemini"),
@@ -126,6 +126,7 @@ pub fn infer_provider_id(base_url: &str) -> &'static str {
         ("z.ai", "zhipu"),
         ("moonshot", "moonshot"),
         ("openrouter.ai", "openrouter"),
+        ("trustedrouter.com", "trustedrouter"),
         (":11434", "ollama"),
     ];
     HOSTS
@@ -433,6 +434,10 @@ mod tests {
         assert_eq!(infer_provider_id("http://localhost:11434/v1"), "ollama");
         assert_eq!(infer_provider_id("https://example.com/v1"), "custom");
         assert_eq!(infer_provider_id("https://api.z.ai/api/paas/v4"), "zhipu");
+        assert_eq!(
+            infer_provider_id("https://api.trustedrouter.com/v1"),
+            "trustedrouter"
+        );
         assert_eq!(infer_provider_id("https://xyz.ai/v1"), "custom");
         assert_eq!(infer_provider_id("https://proxy.example.com/api.openai.com/v1"), "custom");
         assert!(!Provider::resolve("", "http://127.0.0.1:11434/v1").requires_key);
@@ -476,6 +481,13 @@ mod tests {
 
         let or = call("openrouter", "https://openrouter.ai/api/v1", true);
         assert_eq!(or.body["reasoning"]["max_tokens"], 1024);
+
+        let tr = call("trustedrouter", "https://api.trustedrouter.com/v1", true);
+        assert_eq!(tr.body["reasoning_effort"], "high");
+        assert!(tr.body.get("reasoning").is_none());
+        assert!(
+            Provider::resolve("trustedrouter", "https://api.trustedrouter.com/v1").requires_key
+        );
 
         let legacy = call("custom", "https://example.com/v1", true);
         assert_eq!(legacy.body["enable_thinking"], true);

@@ -22,6 +22,10 @@ describe("AI Providers Presets and Inference", () => {
     const ollama = AI_PROVIDERS.find((p) => p.id === "ollama");
     expect(ollama).toBeDefined();
     expect(ollama?.baseUrl).toContain("11434");
+
+    const trustedrouter = AI_PROVIDERS.find((p) => p.id === "trustedrouter");
+    expect(trustedrouter?.baseUrl).toBe("https://api.trustedrouter.com/v1");
+    expect(trustedrouter?.thinking).toBe("effort");
   });
 
   it("infers AI provider correctly from Base URLs", () => {
@@ -30,6 +34,8 @@ describe("AI Providers Presets and Inference", () => {
     expect(inferAiProvider("https://api.anthropic.com/v1")).toBe("anthropic");
     expect(inferAiProvider("https://dashscope.aliyuncs.com/compatible-mode/v1")).toBe("qwen");
     expect(inferAiProvider("https://open.bigmodel.cn/api/paas/v4")).toBe("zhipu");
+    expect(inferAiProvider("https://openrouter.ai/api/v1")).toBe("openrouter");
+    expect(inferAiProvider("https://api.trustedrouter.com/v1")).toBe("trustedrouter");
     expect(inferAiProvider("http://localhost:11434/v1")).toBe("ollama");
     expect(inferAiProvider("https://custom-proxy.internal.net/v1")).toBe("custom");
   });
