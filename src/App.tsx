@@ -1,3 +1,4 @@
+import { CLIPBOARD_PAGE_SIZE } from "./shared/config/pagination";
 import { useEffect, useMemo, useRef, useCallback, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -50,37 +51,6 @@ import type { ClipboardEntry } from "./shared/types";
 import type { QuickPasteModifier } from "./features/app/types";
 import type { QuickPasteHint } from "./features/clipboard/types";
 import type { VirtualClipboardListHandle } from "./features/clipboard/types";
-
-const insertHistoryItem = (list: ClipboardEntry[], item: ClipboardEntry) => {
-  const next = list.slice();
-  const isPinned = !!item.is_pinned;
-  let insertIndex = 0;
-
-  if (isPinned) {
-    while (insertIndex < next.length) {
-      const current = next[insertIndex];
-      if (!current.is_pinned) break;
-      if (current.timestamp < item.timestamp) break;
-      insertIndex++;
-    }
-  } else {
-    while (insertIndex < next.length && next[insertIndex].is_pinned) {
-      insertIndex++;
-    }
-    while (insertIndex < next.length) {
-      const current = next[insertIndex];
-      if (current.is_pinned) {
-        insertIndex++;
-        continue;
-      }
-      if (current.timestamp < item.timestamp) break;
-      insertIndex++;
-    }
-  }
-
-  next.splice(insertIndex, 0, item);
-  return next;
-};
 
 const QUICK_PASTE_MODIFIER_LABELS: Record<
   Exclude<QuickPasteModifier, "disabled">,
@@ -258,8 +228,6 @@ const App = () => {
     setIsLoadingMore,
     hasMore,
     setHasMore,
-    currentOffset,
-    setCurrentOffset,
     mqttEnabled,
     setMqttEnabled,
     setMqttServer,
@@ -334,20 +302,12 @@ const App = () => {
   const [quickPasteHintsById, setQuickPasteHintsById] = useState<
     Record<number, QuickPasteHint>
   >({});
-  const PAGE_SIZE = 200;
   const { fetchHistory, loadMoreHistory } = useHistoryFetch({
     debouncedSearch,
     typeFilter,
-    persistentLimitEnabled,
-    persistentLimit,
-    pageSize: PAGE_SIZE,
-    currentOffset,
-    historyLength: history.length,
+    pageSize: CLIPBOARD_PAGE_SIZE,
     setHistory,
-    setCurrentOffset,
     setHasMore,
-    isLoadingMore,
-    hasMore,
     setIsLoadingMore
   });
 
@@ -775,11 +735,10 @@ const App = () => {
   useCustomBackground({ customBackground, customBackgroundOpacity, theme });
 
   useClipboardEvents({
-    onUpdated: (updatedItem) => {
-      setHistory(prev => {
-        const withoutItem = prev.filter(item => item.id !== updatedItem.id);
-        return insertHistoryItem(withoutItem, updatedItem);
-      });
+    onUpdated: () => {
+      // Re-query the bounded first page so background captures cannot grow the
+      // list indefinitely or bypass the active search/type filter.
+      fetchHistory(true);
       setQuickPasteVersion((prev) => prev + 1);
     },
     onRemoved: (id) => {
@@ -793,10 +752,6 @@ const App = () => {
   });
 
   useMqttListener({ enabled: mqttNotificationEnabled, t });
-
-  useEffect(() => {
-    fetchHistory();
-  }, []);
 
   useToastListener({ pushToast });
 
@@ -937,7 +892,7 @@ const App = () => {
     typeFilter
   });
 
-  const effectiveHasMore = hasMore && filteredHistory.length >= PAGE_SIZE;
+  const effectiveHasMore = hasMore && search === debouncedSearch;
 
   const { pinnedItems, unpinnedItems, handlePinnedReorder } = usePinnedSort({
     filteredHistory,

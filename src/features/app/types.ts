@@ -170,8 +170,6 @@ export interface AppState {
   setIsLoadingMore: StateSetter<boolean>;
   hasMore: boolean;
   setHasMore: StateSetter<boolean>;
-  currentOffset: number;
-  setCurrentOffset: StateSetter<number>;
   mqttEnabled: boolean;
   setMqttEnabled: StateSetter<boolean>;
   mqttServer: string;

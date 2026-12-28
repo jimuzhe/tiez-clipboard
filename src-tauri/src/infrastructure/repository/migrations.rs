@@ -207,6 +207,15 @@ pub fn run_migrations(conn: &Connection) -> Result<()> {
         conn.execute("INSERT INTO schema_migrations (version) VALUES (10)", [])?;
     }
 
+    // Migration 11: Serve filtered history pages directly in display order.
+    if current_version < 11 {
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_clipboard_history_type_order
+                ON clipboard_history (content_type, is_pinned, pinned_order, timestamp, id);",
+        )?;
+        conn.execute("INSERT INTO schema_migrations (version) VALUES (11)", [])?;
+    }
+
     Ok(())
 }
 

@@ -13,7 +13,13 @@ pub trait TagRepository {
     fn rename(&self, old_name: &str, new_name: &str) -> Result<(), String>;
     fn delete_globally(&self, name: &str, data_dir: Option<&std::path::Path>)
         -> Result<(), String>;
-    fn get_entries_by_tag(&self, tag: &str) -> Result<Vec<ClipboardEntry>, String>;
+    fn get_entries_by_tag(
+        &self,
+        tag: &str,
+        limit: i32,
+        offset: i32,
+        sort_by_count: bool,
+    ) -> Result<Vec<ClipboardEntry>, String>;
     fn update_entry_tags(&self, id: i64, tags: Vec<String>) -> Result<(), String>;
 }
 
@@ -240,18 +246,30 @@ impl TagRepository for SqliteTagRepository {
         Ok(())
     }
 
-    fn get_entries_by_tag(&self, tag: &str) -> Result<Vec<ClipboardEntry>, String> {
+    fn get_entries_by_tag(
+        &self,
+        tag: &str,
+        limit: i32,
+        offset: i32,
+        sort_by_count: bool,
+    ) -> Result<Vec<ClipboardEntry>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let mut stmt = conn.prepare(
-            "SELECT ch.id, ch.content_type, ch.content, ch.html_content, ch.source_app, ch.timestamp, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path 
+        let order = if sort_by_count {
+            "ch.use_count DESC, ch.timestamp DESC, ch.id DESC"
+        } else {
+            "ch.timestamp DESC, ch.id DESC"
+        };
+        let sql = format!(
+            "SELECT ch.id, ch.content_type, ch.content, ch.html_content, ch.source_app, ch.timestamp, ch.preview, ch.is_pinned, ch.tags, ch.use_count, ch.is_external, ch.pinned_order, ch.source_app_path
              FROM clipboard_history ch
              INNER JOIN entry_tags et ON ch.id = et.entry_id
-             WHERE et.tag = ? 
-             ORDER BY ch.is_pinned DESC, ch.pinned_order DESC, ch.timestamp DESC",
-        ).map_err(|e| e.to_string())?;
+             WHERE et.tag = ?1
+             ORDER BY {} LIMIT ?2 OFFSET ?3", order
+        );
+        let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
 
         let rows = stmt
-            .query_map([tag], |row| {
+            .query_map(params![tag, limit.clamp(1, 101), offset.max(0)], |row| {
                 let tags_str: String = row.get(8).unwrap_or_else(|_| "[]".to_string());
                 let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
                 let content_raw: String = row.get(2)?;

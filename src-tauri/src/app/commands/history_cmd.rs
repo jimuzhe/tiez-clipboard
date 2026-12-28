@@ -20,6 +20,154 @@ fn normalize_rich_text_item_content(item: &mut ClipboardEntry) {
     }
 }
 
+fn prepare_history_preview(history: &mut [ClipboardEntry]) {
+    for item in history {
+        normalize_rich_text_item_content(item);
+
+        if (item.content_type == "text"
+            || item.content_type == "code"
+            || item.content_type == "url"
+            || item.content_type == "rich_text")
+            && item.content.chars().count() > 2000
+        {
+            item.content = format!(
+                "{}... [Truncated for speed]",
+                item.content.chars().take(2000).collect::<String>()
+            );
+        }
+
+        if let Some(ref html) = item.html_content {
+            if html.chars().count() > 5000 {
+                item.html_content = truncate_html_for_preview(html);
+            }
+        }
+
+        if item.content_type == "text"
+            || item.content_type == "code"
+            || item.content_type == "url"
+            || item.content_type == "rich_text"
+        {
+            item.preview = build_entry_preview(
+                &item.content_type,
+                &item.content,
+                item.html_content.as_deref(),
+            );
+        }
+    }
+}
+
+fn history_order(a: &ClipboardEntry, b: &ClipboardEntry) -> std::cmp::Ordering {
+    b.is_pinned
+        .cmp(&a.is_pinned)
+        .then_with(|| b.pinned_order.cmp(&a.pinned_order))
+        .then_with(|| b.timestamp.cmp(&a.timestamp))
+        .then_with(|| b.id.cmp(&a.id))
+}
+
+#[derive(serde::Serialize)]
+pub struct HistoryPage {
+    items: Vec<ClipboardEntry>,
+    db_offset: i32,
+    session_offset: usize,
+    has_more: bool,
+}
+
+// Each request reads a bounded batch, including when searching encrypted content.
+// Separate cursors keep session-only records from displacing database records.
+#[tauri::command]
+pub async fn get_clipboard_history_page(
+    app: AppHandle,
+    limit: i32,
+    db_offset: i32,
+    session_offset: usize,
+    content_type: Option<String>,
+    search_term: Option<String>,
+) -> AppResult<HistoryPage> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri::Manager;
+        let state = app.state::<DbState>();
+        let session = app.state::<SessionHistory>();
+        let limit = limit.clamp(1, 100) as usize;
+        let db_offset = db_offset.max(0);
+        let term = search_term.unwrap_or_default().trim().to_lowercase();
+        let matches = |item: &ClipboardEntry| {
+            term.is_empty()
+                || item.content.to_lowercase().contains(&term)
+                || item.source_app.to_lowercase().contains(&term)
+                || item
+                    .tags
+                    .iter()
+                    .any(|tag| tag.to_lowercase().contains(&term))
+        };
+        let batch_size = if term.is_empty() { limit + 1 } else { 250 };
+        let batch =
+            state
+                .repo
+                .get_history(batch_size as i32, db_offset, content_type.as_deref())?;
+        let session_items = session
+            .inner()
+            .0
+            .lock()
+            .map_err(|e| AppError::Internal(e.to_string()))?;
+        let mut pending: Vec<_> = session_items
+            .iter()
+            .filter(|item| item.id <= 0)
+            .filter(|item| {
+                content_type
+                    .as_deref()
+                    .map_or(true, |ct| item.content_type == ct)
+            })
+            .filter(|item| matches(item))
+            .collect();
+        pending.sort_by(|a, b| history_order(a, b));
+        let mut session_index = session_offset.min(pending.len());
+        let mut db_index = 0;
+        let mut items = Vec::with_capacity(limit);
+        while items.len() < limit {
+            while db_index < batch.len() && !matches(&batch[db_index]) {
+                db_index += 1;
+            }
+            match (batch.get(db_index), pending.get(session_index)) {
+                (Some(db), Some(local)) if history_order(local, db).is_lt() => {
+                    items.push((*local).clone());
+                    session_index += 1;
+                }
+                (Some(db), _) => {
+                    items.push(db.clone());
+                    db_index += 1;
+                }
+                // Do not emit an older session result before unscanned DB rows.
+                (None, Some(local))
+                    if batch.len() == batch_size
+                        && batch
+                            .last()
+                            .map_or(false, |last| history_order(local, last).is_gt()) =>
+                {
+                    break
+                }
+                (None, Some(local)) => {
+                    items.push((*local).clone());
+                    session_index += 1;
+                }
+                (None, None) => break,
+            }
+        }
+        let has_more =
+            db_index < batch.len() || batch.len() == batch_size || session_index < pending.len();
+        drop(pending);
+        drop(session_items);
+        prepare_history_preview(&mut items);
+        Ok(HistoryPage {
+            items,
+            db_offset: db_offset.saturating_add(db_index as i32),
+            session_offset: session_index,
+            has_more,
+        })
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))?
+}
+
 #[tauri::command]
 pub fn get_clipboard_history(
     state: State<'_, DbState>,
@@ -64,40 +212,7 @@ pub fn get_clipboard_history(
         history.truncate(limit as usize);
     }
 
-    // 5. Truncate content for UI performance
-    for item in &mut history {
-        normalize_rich_text_item_content(item);
-
-        if (item.content_type == "text"
-            || item.content_type == "code"
-            || item.content_type == "url"
-            || item.content_type == "rich_text")
-            && item.content.chars().count() > 2000
-        {
-            item.content = format!(
-                "{}... [Truncated for speed]",
-                item.content.chars().take(2000).collect::<String>()
-            );
-        }
-
-        if let Some(ref html) = item.html_content {
-            if html.chars().count() > 5000 {
-                item.html_content = truncate_html_for_preview(html);
-            }
-        }
-
-        if item.content_type == "text"
-            || item.content_type == "code"
-            || item.content_type == "url"
-            || item.content_type == "rich_text"
-        {
-            item.preview = build_entry_preview(
-                &item.content_type,
-                &item.content,
-                item.html_content.as_deref(),
-            );
-        }
-    }
+    prepare_history_preview(&mut history);
 
     Ok(history)
 }
@@ -208,10 +323,21 @@ pub fn clear_clipboard_history(
 }
 
 #[tauri::command]
-pub fn get_tag_items(state: State<'_, DbState>, tag: String) -> AppResult<Vec<ClipboardEntry>> {
+pub fn get_tag_items(
+    state: State<'_, DbState>,
+    tag: String,
+    limit: Option<i32>,
+    offset: Option<i32>,
+    sort_by_count: Option<bool>,
+) -> AppResult<Vec<ClipboardEntry>> {
     let mut history = state
         .tag_repo
-        .get_entries_by_tag(&tag)
+        .get_entries_by_tag(
+            &tag,
+            limit.unwrap_or(51),
+            offset.unwrap_or(0),
+            sort_by_count.unwrap_or(false),
+        )
         .map_err(AppError::from)?;
 
     for item in &mut history {
