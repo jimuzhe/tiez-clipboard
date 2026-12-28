@@ -55,6 +55,13 @@ const VirtualClipboardList = React.forwardRef<VirtualClipboardListHandle, Virtua
 
         const virtuosoRef = useRef<VirtuosoHandle>(null);
         const visibleRangeRef = useRef<ListRange | null>(null);
+        const scrollIntentRef = useRef(false);
+        const previousScrollTopRef = useRef(0);
+        const previousSelectionRef = useRef(selectedIndex);
+
+        React.useEffect(() => {
+            if (isLoading) scrollIntentRef.current = false;
+        }, [isLoading]);
         useImperativeHandle(ref, () => ({
             scrollToItem: (index: number) => {
                 virtuosoRef.current?.scrollIntoView({
@@ -76,7 +83,10 @@ const VirtualClipboardList = React.forwardRef<VirtualClipboardListHandle, Virtua
 
         // Keep keyboard selection visible even when the item is only in overscan
         React.useEffect(() => {
+            const previousIndex = previousSelectionRef.current;
+            previousSelectionRef.current = selectedIndex;
             if (!isKeyboardMode || selectedIndex < 0) return;
+            if (selectedIndex > previousIndex) scrollIntentRef.current = true;
 
             const range = visibleRangeRef.current;
             const edgeBuffer = 1;
@@ -114,11 +124,9 @@ const VirtualClipboardList = React.forwardRef<VirtualClipboardListHandle, Virtua
             onScroll?.(scrollTop);
         }, [onScroll]);
 
-        // Handle end reached for infinite loading
-        const handleEndReached = useCallback(() => {
-            if (hasMore && !isLoading && onLoadMore) {
-                onLoadMore();
-            }
+        const loadNextPage = useCallback(() => {
+            scrollIntentRef.current = false;
+            if (hasMore && !isLoading) onLoadMore?.();
         }, [hasMore, isLoading, onLoadMore]);
 
         const handleRangeChanged = useCallback((range: ListRange) => {
@@ -143,11 +151,29 @@ const VirtualClipboardList = React.forwardRef<VirtualClipboardListHandle, Virtua
             header,
             hasMore,
             isLoading,
-            onLoadMore
-        }), [header, hasMore, isLoading, onLoadMore]);
+            onLoadMore: loadNextPage
+        }), [header, hasMore, isLoading, loadNextPage]);
 
         return (
-            <div className="virtual-list-wrapper" style={{ height: '100%', width: '100%' }}>
+            <div
+                className="virtual-list-wrapper"
+                style={{ height: '100%', width: '100%' }}
+                onWheelCapture={(event) => {
+                    scrollIntentRef.current = !isLoading && event.deltaY > 0;
+                }}
+                onTouchMoveCapture={() => { scrollIntentRef.current = !isLoading; }}
+                onPointerDownCapture={(event) => {
+                    // Scrollbar drags target the scroller itself, rather than a card.
+                    if ((event.target as HTMLElement).hasAttribute('data-virtuoso-scroller')) {
+                        scrollIntentRef.current = !isLoading;
+                    }
+                }}
+                onKeyDownCapture={(event) => {
+                    if (['ArrowDown', 'PageDown', 'End', ' '].includes(event.key)) {
+                        scrollIntentRef.current = !isLoading;
+                    }
+                }}
+            >
                 <Virtuoso
                     ref={virtuosoRef}
                     data={items}
@@ -157,13 +183,16 @@ const VirtualClipboardList = React.forwardRef<VirtualClipboardListHandle, Virtua
                     style={{ height: '100%' }}
                     onScroll={(e) => {
                         const scroller = e.currentTarget as HTMLElement;
+                        const scrollingDown = scroller.scrollTop > previousScrollTopRef.current;
+                        previousScrollTopRef.current = scroller.scrollTop;
                         handleScroll(scroller.scrollTop);
-                        // A page can contain only pinned items in the list header.
-                        if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 200) {
-                            handleEndReached();
+                        // Mounting, measuring, revealing and resizing the list can all emit
+                        // scroll/end callbacks. Only a user's downward scroll may append a page.
+                        if (scrollIntentRef.current && scrollingDown && scroller.clientHeight > 0
+                            && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 200) {
+                            loadNextPage();
                         }
                     }}
-                    endReached={handleEndReached}
                     rangeChanged={handleRangeChanged}
                     overscan={200} // Pre-render 200px of content for smoother scrolling
                 />

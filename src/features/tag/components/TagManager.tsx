@@ -1,3 +1,4 @@
+import { CLIPBOARD_PAGE_SIZE } from "../../../shared/config/pagination";
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { invoke, convertFileSrc } from '@tauri-apps/api/core';
 import { listen, emit } from '@tauri-apps/api/event';
@@ -196,12 +197,12 @@ export default function TagManager({ t, theme }: TagManagerProps) {
         setLoading(true);
         try {
             const raw = await invoke<ClipboardEntry[]>('get_tag_items', {
-                tag: tagName, limit: 51, offset, sortByCount: sortByRef.current === 'count'
+                tag: tagName, limit: CLIPBOARD_PAGE_SIZE + 1, offset, sortByCount: sortByRef.current === 'count'
             });
             if (seq !== tagFetchSeqRef.current) return;
-            const items = raw.slice(0, 50);
+            const items = raw.slice(0, CLIPBOARD_PAGE_SIZE);
             tagOffsetRef.current = offset + items.length;
-            tagHasMoreRef.current = raw.length > 50;
+            tagHasMoreRef.current = raw.length > CLIPBOARD_PAGE_SIZE;
             setHasMoreItems(tagHasMoreRef.current);
             setTagItems(prev => {
                 if (!append) return items;
